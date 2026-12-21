@@ -1,0 +1,862 @@
+use std::{
+    collections::HashMap,
+    fs::File,
+    future::Future,
+    io::{Read, Seek, SeekFrom},
+    os::windows::fs::MetadataExt,
+    path::{Path, PathBuf},
+    pin::Pin,
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use futures_util::{StreamExt, stream};
+use regex::Regex;
+use serde::Serialize;
+use sqlx::{SqliteConnection, SqlitePool};
+use walkdir::{DirEntry, WalkDir};
+
+use crate::{
+    error::{AppError, AppResult},
+    ffprobe::ProbeInfo,
+    filename::{ParsedName, normalize_title, parse_name},
+    library::is_within,
+    volume::{Volumes, resolve},
+};
+
+pub const VIDEO_EXTENSIONS: [&str; 7] = ["mp4", "mkv", "avi", "mov", "wmv", "webm", "m4v"];
+
+/// Files written to the database in one transaction.
+const BATCH: usize = 50;
+/// Files probed at the same time.
+const PROBES: usize = 2;
+/// Bytes read from each end of a file for its fingerprint.
+const CHUNK: u64 = 64 * 1024;
+const PROGRESS_EVERY: Duration = Duration::from_millis(200);
+/// `FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM`, as on `$RECYCLE.BIN`.
+const HIDDEN_SYSTEM: u32 = 0x2 | 0x4;
+
+pub type ProbeFuture = Pin<Box<dyn Future<Output = AppResult<ProbeInfo>> + Send>>;
+
+/// Everything a scan needs. Cheap to clone.
+#[derive(Clone)]
+pub struct ScanContext {
+    pub pool: SqlitePool,
+    pub volumes: Arc<dyn Volumes + Send + Sync>,
+    pub probe: Arc<dyn Fn(PathBuf) -> ProbeFuture + Send + Sync>,
+    /// Set while a film plays. The scan waits.
+    pub paused: Arc<AtomicBool>,
+    pub cancel: Arc<AtomicBool>,
+    pub on_progress: Arc<dyn Fn(&ScanProgress) + Send + Sync>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanProgress {
+    pub folder_id: String,
+    pub done: usize,
+    pub total: usize,
+    pub current_file: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanSummary {
+    pub added: u32,
+    pub updated: u32,
+    pub unchanged: u32,
+    pub moved: u32,
+    pub missing: u32,
+    pub errors: Vec<ScanFileError>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanFileError {
+    pub path: String,
+    pub code: String,
+    pub message: String,
+}
+
+/// Brings the database in line with what is on disk in one library folder. Never writes to the disk.
+pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSummary> {
+    let (volume_id, folder_path, enabled): (String, String, bool) = sqlx::query_as(
+        "SELECT volume_id, rel_path, is_enabled FROM library_folder WHERE id = ? AND removed_at IS NULL",
+    )
+    .bind(folder_id)
+    .fetch_optional(&ctx.pool)
+    .await?
+    .ok_or_else(|| known("LIBRARY_FOLDER_UNKNOWN", "This folder is not in the library".into()))?;
+    if !enabled {
+        return Err(known("FOLDER_DISABLED", "This folder is turned off".into()));
+    }
+    let root = resolve(&*ctx.volumes, &volume_id, &folder_path).ok_or_else(|| {
+        known(
+            "DRIVE_OFFLINE",
+            "The drive of this folder is not connected".into(),
+        )
+    })?;
+
+    let excluded: Vec<String> =
+        sqlx::query_scalar("SELECT rel_path FROM excluded_folder WHERE library_folder_id = ?")
+            .bind(folder_id)
+            .fetch_all(&ctx.pool)
+            .await?;
+    let walked = {
+        let root = root.clone();
+        tokio::task::spawn_blocking(move || walk(&root, &excluded))
+            .await
+            .map_err(|error| AppError::Internal(error.to_string()))?
+    };
+
+    let known_files: Vec<KnownFile> = sqlx::query_as(
+        "SELECT id, rel_path, file_size, modified_at, status FROM media_file WHERE library_folder_id = ?",
+    )
+    .bind(folder_id)
+    .fetch_all(&ctx.pool)
+    .await?;
+    let mut known_files: HashMap<String, KnownFile> = known_files
+        .into_iter()
+        .map(|f| (f.rel_path.to_lowercase(), f))
+        .collect();
+
+    let mut summary = ScanSummary::default();
+    let mut work = Vec::new();
+    let mut revived = Vec::new();
+    for found in walked.files {
+        match known_files.remove(&found.rel_path.to_lowercase()) {
+            Some(file) if file.file_size == found.size && file.modified_at == found.modified_at => {
+                summary.unchanged += 1;
+                if file.status != "available" || file.rel_path != found.rel_path {
+                    revived.push((file.id, found));
+                }
+            }
+            file => work.push((file.map(|f| f.id), found)),
+        }
+    }
+
+    let mut tx = ctx.pool.begin().await?;
+    for (id, found) in &revived {
+        sqlx::query(
+            "UPDATE media_file SET status = 'available', rel_path = ?, file_name = ? WHERE id = ?",
+        )
+        .bind(&found.rel_path)
+        .bind(&found.file_name)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    let total = summary.unchanged as usize + work.len();
+    let mut done = summary.unchanged as usize;
+    let mut last_progress: Option<Instant> = None;
+    for batch in work.chunks(BATCH) {
+        if ctx.cancel.load(Ordering::Relaxed) {
+            return Err(known("SCAN_CANCELLED", "The scan was stopped".into()));
+        }
+        let inspected: Vec<_> = stream::iter(batch)
+            .map(|(id, found)| inspect(ctx, &root, id.as_deref(), found))
+            .buffered(PROBES)
+            .collect()
+            .await;
+
+        let mut tx = ctx.pool.begin().await?;
+        for (id, found, fingerprint, probe) in inspected {
+            let path = root.join(&found.rel_path).to_string_lossy().into_owned();
+            let fingerprint = match fingerprint {
+                Ok(fingerprint) => fingerprint,
+                Err(error) => {
+                    summary
+                        .errors
+                        .push(file_error(path, "READ_FAILED", error.to_string()));
+                    continue;
+                }
+            };
+            let probe_error = probe.as_ref().err().map(|error| error.to_string());
+            if let Err(error) = &probe {
+                summary
+                    .errors
+                    .push(file_error(path, error.code(), error.to_string()));
+            }
+            let info = probe.ok();
+            match id {
+                Some(id) => {
+                    update_file(
+                        &mut tx,
+                        id,
+                        found,
+                        &fingerprint,
+                        info.as_ref(),
+                        probe_error.as_deref(),
+                    )
+                    .await?;
+                    summary.updated += 1;
+                }
+                None => {
+                    add_file(
+                        &mut tx,
+                        folder_id,
+                        found,
+                        &fingerprint,
+                        info.as_ref(),
+                        probe_error.as_deref(),
+                    )
+                    .await?;
+                    summary.added += 1;
+                }
+            }
+        }
+        tx.commit().await?;
+
+        done += batch.len();
+        if last_progress.is_none_or(|at| at.elapsed() >= PROGRESS_EVERY) || done == total {
+            last_progress = Some(Instant::now());
+            (ctx.on_progress)(&ScanProgress {
+                folder_id: folder_id.to_owned(),
+                done,
+                total,
+                current_file: batch
+                    .last()
+                    .map(|(_, f)| f.rel_path.clone())
+                    .unwrap_or_default(),
+            });
+        }
+    }
+
+    sqlx::query("UPDATE library_folder SET last_scanned_at = ? WHERE id = ?")
+        .bind(now())
+        .bind(folder_id)
+        .execute(&ctx.pool)
+        .await?;
+    Ok(summary)
+}
+
+/// Fingerprint and probe of one file. Waits while a film plays.
+async fn inspect<'a>(
+    ctx: &ScanContext,
+    root: &Path,
+    id: Option<&'a str>,
+    found: &'a Found,
+) -> (
+    Option<&'a str>,
+    &'a Found,
+    std::io::Result<String>,
+    AppResult<ProbeInfo>,
+) {
+    while ctx.paused.load(Ordering::Relaxed) && !ctx.cancel.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let path = root.join(&found.rel_path);
+    let fingerprint = {
+        let path = path.clone();
+        tokio::task::spawn_blocking(move || fingerprint(&path))
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error.to_string())))
+    };
+    let probe = (ctx.probe)(path).await;
+    (id, found, fingerprint, probe)
+}
+
+async fn add_file(
+    conn: &mut SqliteConnection,
+    folder_id: &str,
+    found: &Found,
+    fingerprint: &str,
+    info: Option<&ProbeInfo>,
+    probe_error: Option<&str>,
+) -> AppResult<()> {
+    let runtime = info.and_then(|i| i.duration_sec).map(|sec| (sec + 30) / 60);
+    let movie_id = find_or_add_movie(conn, &film_name(&found.rel_path), runtime).await?;
+    sqlx::query(
+        "INSERT INTO media_file (id, movie_id, library_folder_id, rel_path, file_name, file_size, modified_at,
+            fingerprint, container, duration, width, height, video_codec, audio_codec, probe_error)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(movie_id)
+    .bind(folder_id)
+    .bind(&found.rel_path)
+    .bind(&found.file_name)
+    .bind(found.size)
+    .bind(&found.modified_at)
+    .bind(fingerprint)
+    .bind(info.and_then(|i| i.container.clone()))
+    .bind(info.and_then(|i| i.duration_sec))
+    .bind(info.and_then(|i| i.width))
+    .bind(info.and_then(|i| i.height))
+    .bind(info.and_then(|i| i.video_codec.clone()))
+    .bind(info.and_then(|i| i.audio_codec.clone()))
+    .bind(probe_error)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// A file whose content changed. It keeps its film and its watch progress.
+async fn update_file(
+    conn: &mut SqliteConnection,
+    id: &str,
+    found: &Found,
+    fingerprint: &str,
+    info: Option<&ProbeInfo>,
+    probe_error: Option<&str>,
+) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE media_file SET rel_path = ?, file_name = ?, file_size = ?, modified_at = ?, fingerprint = ?,
+            container = coalesce(?, container), duration = coalesce(?, duration), width = coalesce(?, width),
+            height = coalesce(?, height), video_codec = coalesce(?, video_codec),
+            audio_codec = coalesce(?, audio_codec), probe_error = ?, status = 'available'
+         WHERE id = ?",
+    )
+    .bind(&found.rel_path)
+    .bind(&found.file_name)
+    .bind(found.size)
+    .bind(&found.modified_at)
+    .bind(fingerprint)
+    .bind(info.and_then(|i| i.container.clone()))
+    .bind(info.and_then(|i| i.duration_sec))
+    .bind(info.and_then(|i| i.width))
+    .bind(info.and_then(|i| i.height))
+    .bind(info.and_then(|i| i.video_codec.clone()))
+    .bind(info.and_then(|i| i.audio_codec.clone()))
+    .bind(probe_error)
+    .bind(id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Films merge only when the title and the year match. Without a year every file is its own film.
+async fn find_or_add_movie(
+    conn: &mut SqliteConnection,
+    name: &ParsedName,
+    runtime: Option<i64>,
+) -> AppResult<String> {
+    if let Some(year) = name.year {
+        let key = normalize_title(&name.title);
+        let films: Vec<(String, String, Option<String>)> =
+            sqlx::query_as("SELECT id, title, original_title FROM movie WHERE release_year = ?")
+                .bind(year)
+                .fetch_all(&mut *conn)
+                .await?;
+        let same = |title: &str| normalize_title(title) == key;
+        if let Some((id, ..)) = films
+            .into_iter()
+            .find(|(_, title, original)| same(title) || original.as_deref().is_some_and(same))
+        {
+            return Ok(id);
+        }
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = now();
+    sqlx::query(
+        "INSERT INTO movie (id, title, release_year, runtime, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&name.title)
+    .bind(name.year)
+    .bind(runtime)
+    .bind(&now)
+    .bind(&now)
+    .execute(&mut *conn)
+    .await?;
+    reindex_movie(conn, &id).await?;
+    Ok(id)
+}
+
+/// Title and year from the file name, or from its folder when that is named like `Dune (2021)`.
+fn film_name(rel_path: &str) -> ParsedName {
+    static NAMES_A_FILM: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[(\[](19|20)\d{2}[)\]]").expect("pattern is valid"));
+    let path = Path::new(rel_path);
+    let from_file = parse_name(&path.file_name().unwrap_or_default().to_string_lossy());
+    let folder = path
+        .parent()
+        .and_then(Path::file_name)
+        .map(|n| n.to_string_lossy());
+    match folder {
+        Some(folder) if from_file.year.is_none() && NAMES_A_FILM.is_match(&folder) => {
+            // A folder has no extension. Keep dots in its name from looking like one.
+            parse_name(&format!("{folder}.dir"))
+        }
+        _ => from_file,
+    }
+}
+
+/// Rebuilds the search entry of one film.
+pub async fn reindex_movie(conn: &mut SqliteConnection, movie_id: &str) -> AppResult<()> {
+    // The film's rowid keys its entry, so the old one is found without a full scan.
+    sqlx::query("DELETE FROM movie_fts WHERE rowid = (SELECT rowid FROM movie WHERE id = ?)")
+        .bind(movie_id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "INSERT INTO movie_fts (rowid, movie_id, title, original_title, release_year, genres, directors, cast_names)
+         SELECT m.rowid, m.id, m.title, m.original_title, m.release_year,
+            (SELECT group_concat(g.name, ' ') FROM movie_genre mg JOIN genre g ON g.id = mg.genre_id
+             WHERE mg.movie_id = m.id),
+            (SELECT group_concat(CASE j.type WHEN 'object' THEN j.value ->> 'name' ELSE j.value END, ' ')
+             FROM json_each(m.directors_json) j),
+            (SELECT group_concat(CASE j.type WHEN 'object' THEN j.value ->> 'name' ELSE j.value END, ' ')
+             FROM json_each(m.cast_json) j)
+         FROM movie m WHERE m.id = ?",
+    )
+    .bind(movie_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+struct KnownFile {
+    id: String,
+    rel_path: String,
+    file_size: i64,
+    modified_at: String,
+    status: String,
+}
+
+/// A video file on disk. `rel_path` is relative to the library folder.
+#[derive(Debug)]
+struct Found {
+    rel_path: String,
+    file_name: String,
+    size: i64,
+    modified_at: String,
+}
+
+#[derive(Default)]
+struct Walk {
+    files: Vec<Found>,
+    /// Lower-case relative paths that could not be read. Files under them keep their status.
+    unreadable: Vec<String>,
+}
+
+fn walk(root: &Path, excluded: &[String]) -> Walk {
+    let rel = |path: &Path| path.strip_prefix(root).ok()?.to_str().map(str::to_owned);
+    let skip = |entry: &DirEntry| {
+        entry.depth() > 0
+            && entry.file_type().is_dir()
+            && (entry
+                .metadata()
+                .is_ok_and(|m| m.file_attributes() & HIDDEN_SYSTEM == HIDDEN_SYSTEM)
+                || rel(entry.path()).is_some_and(|r| excluded.iter().any(|x| is_within(&r, x))))
+    };
+
+    let mut walked = Walk::default();
+    for entry in WalkDir::new(root).into_iter().filter_entry(|e| !skip(e)) {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                walked
+                    .unreadable
+                    .extend(error.path().and_then(rel).map(|r| r.to_lowercase()));
+                continue;
+            }
+        };
+        if !entry.file_type().is_file() || !is_video(entry.path()) {
+            continue;
+        }
+        // ponytail: names that are not valid Unicode are skipped. Report them if anyone has such files.
+        let (Some(rel_path), Some(file_name)) = (rel(entry.path()), entry.file_name().to_str())
+        else {
+            continue;
+        };
+        match entry.metadata() {
+            Ok(meta) => walked.files.push(Found {
+                file_name: file_name.to_owned(),
+                size: meta.len() as i64,
+                modified_at: meta.modified().map(time_text).unwrap_or_default(),
+                rel_path,
+            }),
+            Err(_) => walked.unreadable.push(rel_path.to_lowercase()),
+        }
+    }
+    walked
+}
+
+pub fn is_video(path: &Path) -> bool {
+    let extension = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    VIDEO_EXTENSIONS.contains(&extension.as_str())
+}
+
+/// BLAKE3 of the size, the first 64 KB, and the last 64 KB. Finds a file again after it moved.
+fn fingerprint(path: &Path) -> std::io::Result<String> {
+    let mut file = File::open(path)?;
+    let size = file.metadata()?.len();
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(&size.to_le_bytes());
+    let mut chunk = Vec::with_capacity(CHUNK as usize);
+    (&mut file).take(CHUNK).read_to_end(&mut chunk)?;
+    hasher.update(&chunk);
+    if size > CHUNK {
+        file.seek(SeekFrom::Start((size - CHUNK).max(CHUNK)))?;
+        chunk.clear();
+        file.take(CHUNK).read_to_end(&mut chunk)?;
+        hasher.update(&chunk);
+    }
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
+fn time_text(time: std::time::SystemTime) -> String {
+    DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+fn now() -> String {
+    time_text(std::time::SystemTime::now())
+}
+
+fn known(code: &'static str, message: String) -> AppError {
+    AppError::Known { code, message }
+}
+
+fn file_error(path: String, code: &str, message: String) -> ScanFileError {
+    ScanFileError {
+        path,
+        code: code.to_owned(),
+        message,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::{
+        db::test_pool,
+        error::AppError,
+        library::{add_folder, exclude_folder},
+        volume::{WindowsVolumes, local_dir},
+    };
+
+    struct Library {
+        dir: tempfile::TempDir,
+        ctx: ScanContext,
+        folder_id: String,
+        probed: Arc<Mutex<Vec<String>>>,
+    }
+
+    /// A library folder in a temp dir. The fake probe fails for names with "bad" in them.
+    async fn library() -> Library {
+        let pool = test_pool().await;
+        let dir = tempfile::tempdir().unwrap();
+        let root = local_dir(dir.path()).unwrap();
+        let folder_id = add_folder(&pool, &WindowsVolumes, &root).await.unwrap();
+        let probed = Arc::new(Mutex::new(Vec::new()));
+        let log = probed.clone();
+        let ctx = ScanContext {
+            pool,
+            volumes: Arc::new(WindowsVolumes),
+            probe: Arc::new(move |path: PathBuf| {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                log.lock().unwrap().push(name.clone());
+                Box::pin(async move {
+                    if name.contains("bad") {
+                        return Err(AppError::Known {
+                            code: "PROBE_FAILED",
+                            message: "broken".into(),
+                        });
+                    }
+                    Ok(ProbeInfo {
+                        container: Some("mkv".into()),
+                        duration_sec: Some(7200),
+                        width: Some(1920),
+                        height: Some(1080),
+                        video_codec: Some("h264".into()),
+                        audio_codec: Some("aac".into()),
+                    })
+                })
+            }),
+            paused: Arc::default(),
+            cancel: Arc::default(),
+            on_progress: Arc::new(|_| {}),
+        };
+        Library {
+            dir,
+            ctx,
+            folder_id,
+            probed,
+        }
+    }
+
+    impl Library {
+        /// Writes a file whose content is its own path, so every file has its own fingerprint.
+        fn write(&self, rel: &str) {
+            let path = self.dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, rel).unwrap();
+        }
+
+        async fn scan(&self) -> ScanSummary {
+            scan_folder(&self.ctx, &self.folder_id).await.unwrap()
+        }
+
+        /// (rel_path, status, film title) of every file, sorted.
+        async fn files(&self) -> Vec<(String, String, String)> {
+            sqlx::query_as(
+                "SELECT f.rel_path, f.status, m.title FROM media_file f JOIN movie m ON m.id = f.movie_id
+                 ORDER BY f.rel_path",
+            )
+            .fetch_all(&self.ctx.pool)
+            .await
+            .unwrap()
+        }
+
+        async fn count(&self, table: &str) -> i64 {
+            let sql = match table {
+                "movie" => "SELECT count(*) FROM movie",
+                _ => "SELECT count(*) FROM media_file",
+            };
+            sqlx::query_scalar(sql)
+                .fetch_one(&self.ctx.pool)
+                .await
+                .unwrap()
+        }
+    }
+
+    fn row(rel: &str, status: &str, title: &str) -> (String, String, String) {
+        (rel.into(), status.into(), title.into())
+    }
+
+    #[tokio::test]
+    async fn finds_videos_in_subfolders_and_ignores_other_files() {
+        let lib = library().await;
+        for rel in [
+            "Dune (2021).mkv",
+            "SciFi\\Alien (1979).MP4",
+            "SciFi\\Old\\Heat.1995.avi",
+        ] {
+            lib.write(rel);
+        }
+        for rel in [
+            "poster.jpg",
+            "Dune (2021).srt",
+            "notes.mkv.txt",
+            "Part.mkv.part",
+        ] {
+            lib.write(rel);
+        }
+        let summary = lib.scan().await;
+        assert_eq!(summary.added, 3);
+        assert_eq!(
+            lib.files().await,
+            [
+                row("Dune (2021).mkv", "available", "Dune"),
+                row("SciFi\\Alien (1979).MP4", "available", "Alien"),
+                row("SciFi\\Old\\Heat.1995.avi", "available", "Heat"),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn skips_excluded_folders() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.write("Extras\\Making of (2021).mkv");
+        let extras = lib.dir.path().join("Extras");
+        exclude_folder(
+            &lib.ctx.pool,
+            &WindowsVolumes,
+            &lib.folder_id,
+            &local_dir(&extras).unwrap(),
+        )
+        .await
+        .unwrap();
+        lib.scan().await;
+        assert_eq!(
+            lib.files().await,
+            [row("Dune (2021).mkv", "available", "Dune")]
+        );
+    }
+
+    #[tokio::test]
+    async fn skips_hidden_system_folders() {
+        let lib = library().await;
+        lib.write("$RECYCLE.BIN\\Deleted (2020).mkv");
+        let status = std::process::Command::new("attrib")
+            .args(["+h", "+s"])
+            .arg(lib.dir.path().join("$RECYCLE.BIN"))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        lib.scan().await;
+        assert!(lib.files().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn rescan_creates_no_duplicates() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.write("Alien (1979).mkv");
+        lib.scan().await;
+        let again = lib.scan().await;
+        assert_eq!((again.added, again.unchanged), (0, 2));
+        assert_eq!(
+            (lib.count("movie").await, lib.count("media_file").await),
+            (2, 2)
+        );
+    }
+
+    #[tokio::test]
+    async fn unchanged_file_is_not_probed_again() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.scan().await;
+        lib.scan().await;
+        assert_eq!(*lib.probed.lock().unwrap(), ["Dune (2021).mkv"]);
+    }
+
+    #[tokio::test]
+    async fn changed_file_is_probed_again() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.scan().await;
+        std::fs::write(
+            lib.dir.path().join("Dune (2021).mkv"),
+            "a longer, re-encoded file",
+        )
+        .unwrap();
+        let summary = lib.scan().await;
+        assert_eq!(summary.updated, 1);
+        assert_eq!(lib.probed.lock().unwrap().len(), 2);
+        assert_eq!(lib.count("movie").await, 1);
+    }
+
+    #[tokio::test]
+    async fn same_title_and_year_share_one_movie() {
+        let lib = library().await;
+        lib.write("Dune.2021.1080p.mkv");
+        lib.write("4K\\Dune (2021).mkv");
+        lib.scan().await;
+        assert_eq!(
+            (lib.count("movie").await, lib.count("media_file").await),
+            (1, 2)
+        );
+    }
+
+    #[tokio::test]
+    async fn same_title_without_year_stays_separate() {
+        let lib = library().await;
+        lib.write("Dune.mkv");
+        lib.write("Copy\\Dune.mkv");
+        lib.write("Dune (1984).mkv");
+        lib.scan().await;
+        assert_eq!(lib.count("movie").await, 3);
+    }
+
+    #[tokio::test]
+    async fn year_can_come_from_the_folder_name() {
+        let lib = library().await;
+        lib.write("Dune (2021)\\movie.mkv");
+        lib.write("Dune (2021)\\Dune.mkv");
+        lib.scan().await;
+        let years: Vec<(String, Option<i64>)> =
+            sqlx::query_as("SELECT title, release_year FROM movie ORDER BY title")
+                .fetch_all(&lib.ctx.pool)
+                .await
+                .unwrap();
+        // "movie" is no title, so the folder names the film. Both files are one film.
+        assert_eq!(years, [("Dune".to_string(), Some(2021))]);
+    }
+
+    #[tokio::test]
+    async fn new_movie_gets_details_from_the_probe() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.scan().await;
+        let (runtime, state): (Option<i64>, String) =
+            sqlx::query_as("SELECT runtime, match_state FROM movie")
+                .fetch_one(&lib.ctx.pool)
+                .await
+                .unwrap();
+        assert_eq!((runtime, state.as_str()), (Some(120), "pending"));
+        let (width, fingerprint): (Option<i64>, Option<String>) =
+            sqlx::query_as("SELECT width, fingerprint FROM media_file")
+                .fetch_one(&lib.ctx.pool)
+                .await
+                .unwrap();
+        assert_eq!(width, Some(1920));
+        assert_eq!(fingerprint.map(|f| f.len()), Some(64));
+    }
+
+    #[tokio::test]
+    async fn new_movie_is_searchable() {
+        let lib = library().await;
+        lib.write("Amélie (2001).mkv");
+        lib.scan().await;
+        let hits: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM movie_fts WHERE movie_fts MATCH 'amelie'")
+                .fetch_one(&lib.ctx.pool)
+                .await
+                .unwrap();
+        assert_eq!(hits, 1);
+    }
+
+    #[tokio::test]
+    async fn source_files_are_untouched() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.write("bad (2020).mkv");
+        let snapshot = |lib: &Library| {
+            let mut files: Vec<_> = walkdir::WalkDir::new(lib.dir.path())
+                .into_iter()
+                .map(|e| {
+                    let e = e.unwrap();
+                    let meta = e.metadata().unwrap();
+                    let content = if meta.is_file() {
+                        std::fs::read(e.path()).unwrap()
+                    } else {
+                        vec![]
+                    };
+                    (
+                        e.path().to_owned(),
+                        meta.len(),
+                        meta.modified().unwrap(),
+                        content,
+                    )
+                })
+                .collect();
+            files.sort();
+            files
+        };
+        let before = snapshot(&lib);
+        lib.scan().await;
+        lib.scan().await;
+        assert_eq!(snapshot(&lib), before);
+    }
+
+    #[tokio::test]
+    async fn reindex_covers_genres_directors_and_cast() {
+        let pool = test_pool().await;
+        for sql in [
+            r#"INSERT INTO movie (id, title, release_year, directors_json, cast_json, created_at, updated_at)
+               VALUES ('m', 'Dune', 2021, '["Denis Villeneuve"]', '[{"name": "Zendaya"}]', '', '')"#,
+            "INSERT INTO genre (id, name) VALUES ('g', 'Science Fiction')",
+            "INSERT INTO movie_genre (movie_id, genre_id) VALUES ('m', 'g')",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        let mut conn = pool.acquire().await.unwrap();
+        reindex_movie(&mut conn, "m").await.unwrap();
+        reindex_movie(&mut conn, "m").await.unwrap();
+        for word in ["dune", "2021", "science", "villeneuve", "zendaya"] {
+            let hits: Vec<String> =
+                sqlx::query_scalar("SELECT movie_id FROM movie_fts WHERE movie_fts MATCH ?")
+                    .bind(word)
+                    .fetch_all(&mut *conn)
+                    .await
+                    .unwrap();
+            assert_eq!(hits, ["m"], "{word}");
+        }
+    }
+}
