@@ -74,19 +74,19 @@ src/
 
 **Hasil:** jendela ReelVault terbuka, tema gelap, sidebar bisa diklik.
 
-**Files:** Create: proyek Tauri di root, `src-tauri/src/{lib,error}.rs`, `src/lib/{api,i18n}.ts`, `src/components/layout/AppLayout.tsx`, halaman kosong, `.gitignore`. Test: `src/lib/i18n.test.ts`
+**Files:** Create: proyek Tauri di root, `src-tauri/src/{lib,error}.rs`, `src/lib/{api,i18n}.ts`, `src/components/layout/AppLayout.tsx`, satu halaman pengganti untuk semua rute (di `App.tsx`), `.gitignore`. Test: `src/lib/i18n.test.ts`
 
 **Interfaces:**
 - Produces: `enum AppError` dengan `code()` dan serialisasi `{code, message}`; `type AppResult<T> = Result<T, AppError>`; `t(key: string): string`; `setLanguage(lang: "id" | "en"): void`; `call<T>(command: string, args?: object): Promise<T>`.
 
-- [ ] `git init`. Commit PRD dan `docs/` lebih dulu.
-- [ ] Buat proyek Tauri 2 + React + TypeScript di folder sementara, lalu pindah ke root. PRD tidak boleh tertimpa. Identifier `com.reelvault.desktop`.
-- [ ] Pasang Tailwind, shadcn/ui, React Router, TanStack Query, Vitest.
-- [ ] Tes gagal: `t("nav.home")` = `"Beranda"` untuk `id`, `"Home"` untuk `en`. Key yang tidak ada mengembalikan key itu sendiri.
-- [ ] Buat `i18n.ts`, lalu tes lulus.
-- [ ] Buat layout dan rute: Home, Movies, Genres, Watchlist, Favorites, Recently Watched, Settings. Tanpa Collections.
-- [ ] Cek: `npm run tauri dev` membuka jendela. Semua menu berpindah halaman. Lebar 900 px tetap rapi.
-- [ ] Commit `feat: app foundation`.
+- [x] `git init`. Commit PRD dan `docs/` lebih dulu.
+- [x] Buat proyek Tauri 2 + React + TypeScript di folder sementara, lalu pindah ke root. PRD tidak boleh tertimpa. Identifier `com.reelvault.desktop`.
+- [x] Pasang Tailwind, shadcn/ui, React Router, TanStack Query, Vitest.
+- [x] Tes gagal: `t("nav.home")` = `"Beranda"` untuk `id`, `"Home"` untuk `en`. Key yang tidak ada mengembalikan key itu sendiri.
+- [x] Buat `i18n.ts`, lalu tes lulus.
+- [x] Buat layout dan rute: Home, Movies, Genres, Watchlist, Favorites, Recently Watched, Settings. Tanpa Collections.
+- [x] Cek: `npm run tauri dev` membuka jendela. Semua menu berpindah halaman. Lebar 900 px tetap rapi.
+- [x] Commit `feat: app foundation`.
 
 ### Task 2: Uji MPV (penentu)
 
@@ -97,10 +97,10 @@ src/
 **Interfaces:**
 - Produces: konfigurasi jendela transparan dan bundel DLL yang dipakai Task 13; keputusan A atau B di `docs/spike-mpv.md`.
 
-- [ ] Minta izin unduh `libmpv-2.dll` (build LGPL) dan `libmpv-wrapper.dll`. Minta user path 2 film nyata: satu MKV dengan subtitle dalam, satu MP4.
-- [ ] Pasang `tauri-plugin-libmpv`. Set `transparent: true`. Halaman selain player memakai latar solid.
-- [ ] Buat halaman uji: buka file, pause, seek, tombol React di atas video.
-- [ ] Catat LULUS atau GAGAL untuk tiap baris:
+- [x] Minta izin unduh `libmpv-2.dll` (build LGPL) dan `libmpv-wrapper.dll`. Minta user path 2 film nyata: satu MKV dengan subtitle dalam, satu MP4.
+- [x] Pasang `tauri-plugin-libmpv`. Set `transparent: true`. Halaman selain player memakai latar solid.
+- [x] Buat halaman uji: buka file, pause, seek, tombol React di atas video.
+- [x] Catat LULUS atau GAGAL untuk tiap baris:
   - Video tampil dan tombol di atasnya bisa diklik
   - Resize, minimize, pindah monitor, fullscreen
   - Seek cepat 20 kali, aplikasi tidak crash
@@ -108,8 +108,8 @@ src/
   - Ganti audio track, kecepatan 0.5x sampai 2x
   - Tutup player, buka film lain, 10 kali
   - Installer NSIS: aplikasi terpasang bisa memutar video
-- [ ] Tulis keputusan. **Ada yang GAGAL dan tidak bisa diperbaiki: berhenti, lapor user, bahas cara B.**
-- [ ] Commit `spike: validate mpv embedding`.
+- [x] Tulis keputusan. **Ada yang GAGAL dan tidak bisa diperbaiki: berhenti, lapor user, bahas cara B.**
+- [x] Commit `spike: validate mpv embedding`.
 
 ### Task 3: Database dan backup
 
@@ -118,19 +118,19 @@ src/
 **Files:** Create: `src-tauri/migrations/0001_init.sql`, `src-tauri/src/{db,backup}.rs`. Modify: `lib.rs`
 
 **Interfaces:**
-- Produces: `async fn open(path: &Path) -> AppResult<SqlitePool>`; `async fn test_pool() -> SqlitePool` (khusus tes); `async fn backup_if_due(pool: &SqlitePool, dir: &Path, now: DateTime<Utc>) -> AppResult<Option<PathBuf>>`; `async fn open_or_recover(db: &Path, backups: &Path) -> AppResult<(SqlitePool, bool)>` (`true` = dipulihkan); semua tabel di spec.
+- Produces: `async fn open(path: &Path) -> AppResult<SqlitePool>`; `async fn test_pool() -> SqlitePool` (khusus tes); `async fn backup_if_due(pool: &SqlitePool, dir: &Path, now: DateTime<Utc>) -> AppResult<Option<PathBuf>>`; `async fn open_or_recover(db: &Path, backups: &Path) -> AppResult<(SqlitePool, Startup)>` dengan `enum Startup { Normal, Restored, Reset }`; command `database_status(): "normal" | "restored" | "reset"`, gagal dengan kode `DATABASE_UNAVAILABLE`; semua tabel di spec.
 
-- [ ] Tes gagal:
+- [x] Tes gagal:
   - `migrations_run_twice_without_error`
   - `foreign_key_is_enforced`: `media_file` dengan `movie_id` palsu ditolak
   - `media_path_is_unique_per_folder`: pasangan `library_folder_id` + `rel_path` sama ditolak
   - `fts5_available`: `CREATE VIRTUAL TABLE ... USING fts5` jalan
   - `backup_runs_once_per_day_and_keeps_three`
-  - `corrupt_db_is_restored_from_latest_backup`: file rusak disimpan sebagai `*.corrupt-<waktu>`, hasil `true`
-- [ ] Tulis migrasi sesuai tabel spec. Indeks: `movie(title)`, `movie(release_year)`, `movie(created_at)`, `media_file(movie_id)`, `media_file(fingerprint)`, `watch_progress(last_watched_at)`.
-- [ ] Buat `db.rs` dan `backup.rs`. Backup memakai `VACUUM INTO`, cek rusak memakai `PRAGMA quick_check`.
-- [ ] Sambungkan ke start aplikasi. Lokasi: app local data dir, file `reelvault.db`. Command `was_database_recovered(): bool` untuk Task 7.
-- [ ] Tes lulus. Commit `feat: database and backup`.
+  - `corrupt_db_is_restored_from_latest_backup`: file rusak disimpan sebagai `*.corrupt-<waktu>`, hasil `Restored`
+- [x] Tulis migrasi sesuai tabel spec. Indeks: `movie(title)`, `movie(release_year)`, `movie(created_at)`, `media_file(movie_id)`, `media_file(fingerprint)`, `watch_progress(last_watched_at)`.
+- [x] Buat `db.rs` dan `backup.rs`. Backup memakai `VACUUM INTO`, cek rusak memakai `PRAGMA quick_check`.
+- [x] Sambungkan ke start aplikasi. Lokasi: app local data dir, file `reelvault.db`.
+- [x] Tes lulus. Commit `feat: database and backup`.
 
 ### Task 4: Folder library dan ID drive
 
@@ -173,6 +173,7 @@ src/
 | `2012 (2009).mkv` | 2012 | 2009 |
 | `[Grup] Dune.2021.1080p.mkv` | Dune | 2021 |
 | `Interstellar.mkv` | Interstellar | - |
+| `SITE.TLD-2001_ A Space Odyssey (1968)-1080p.mp4` | 2001 A Space Odyssey | 1968 |
 
 - [ ] Tes gagal: `normalize_title("Spider-Man:  No Way Home")` = `"spider man no way home"`.
 - [ ] Buat `filename.rs`. Tahun dalam kurung menang. Tanpa kurung, pakai angka 1900–2099 terakhir yang bukan kata pertama. Tes lulus.
@@ -222,7 +223,7 @@ src/
 - [ ] Tes gagal: reducer `useScan` memproses started → progress → completed, dan menyimpan ringkasan.
 - [ ] Buat Welcome (tampil bila belum ada folder), pemilih folder Tauri, dan bar progres yang tampil di semua halaman.
 - [ ] Buat Library Management: daftar folder, status drive, scan terakhir, rescan, sembunyikan, folder dikecualikan, daftar file error, relink file hilang.
-- [ ] Tampilkan pemberitahuan bila `was_database_recovered` bernilai true.
+- [ ] Panggil `database_status` saat start. `restored`: beri tahu backup terbaru dipakai. `reset`: beri tahu library mulai kosong dan file lama disimpan. `DATABASE_UNAVAILABLE`: tampilkan ErrorState satu layar penuh, jangan panggil command lain.
 - [ ] Teks konfirmasi hapus folder: "Folder disembunyikan dari library. File film tidak dihapus."
 - [ ] Cek nyata: tambah folder film user. UI tetap lancar saat scan. Tes lulus. Commit `feat: library screens`.
 
@@ -328,13 +329,14 @@ src/
 
 **Hasil:** film bisa ditonton di dalam aplikasi dan dilanjutkan nanti.
 
-**Files:** Create: `src/pages/player/PlayerPage.tsx`, `src/components/player/{Controls,Timeline,TrackMenu}.tsx`, `src/lib/{mpv,playQueue}.ts`. Test: `src/lib/{mpv,playQueue}.test.ts`. Delete: `PlayerSpike.tsx`
+**Files:** Create: `src/pages/player/PlayerPage.tsx`, `src/components/player/{Controls,Timeline,TrackMenu}.tsx`, `src/lib/{mpv,playQueue}.ts`. Test: `src/lib/{mpv,playQueue}.test.ts`. Delete: `PlayerSpike.tsx`, rute `player-spike`, dan izin jendela di `capabilities/default.json` yang tidak dipakai lagi
 
 **Interfaces:**
 - Consumes: Task 12, keputusan Task 2.
 - Produces: `openPlayer({ movieId, mediaId?, resume, queue: string[] })`; `parseTracks(trackList): { audio: Track[], subtitles: Track[] }`; `neighbors(queue: string[], id: string): { prev?: string, next?: string }`.
 
 - [ ] Tes gagal: `neighbors` di awal, tengah, akhir daftar; `parseTracks` memisah audio dan subtitle serta menandai yang aktif.
+- [ ] Baca `docs/spike-mpv.md` bagian "Wajib untuk Task 13". Empat aturan itu mengikat.
 - [ ] Buat `mpv.ts`: satu-satunya file yang memanggil plugin. Opsi: `sub-auto=exact`, `keep-open=yes`, `hwdec=auto-safe`, `alang` dan `slang` dari setting.
 - [ ] Buat kontrol PRD 4.6: play/pause, maju/mundur 10 detik, timeline, volume, fullscreen, kecepatan 0.5–2x, subtitle (dan pilih file subtitle), audio, rasio, film sebelum/sesudah.
 - [ ] Pintasan: Space, panah kiri/kanan, panah atas/bawah, F, M, Esc. Kontrol sembunyi setelah 3 detik diam.

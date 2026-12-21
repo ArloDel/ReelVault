@@ -1,0 +1,118 @@
+use std::path::Path;
+
+use sqlx::{
+    SqlitePool,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
+};
+
+use crate::error::AppResult;
+
+/// Opens the database, creates it when absent, and applies pending migrations.
+pub async fn open(path: &Path) -> AppResult<SqlitePool> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    // sqlx turns foreign keys on and waits 5 s for a busy database by default.
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal);
+    let pool = SqlitePoolOptions::new().connect_with(options).await?;
+    sqlx::migrate!().run(&pool).await?;
+    Ok(pool)
+}
+
+#[cfg(test)]
+pub async fn test_pool() -> SqlitePool {
+    // One connection: every in-memory connection is its own database.
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    sqlx::migrate!().run(&pool).await.unwrap();
+    pool
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FOLDER: &str = "INSERT INTO library_folder (id, name, volume_id, rel_path, last_known_path) VALUES ('f', 'Movies', '1A2B3C4D', 'Movies', 'E:\\Movies')";
+    const MOVIE: &str = "INSERT INTO movie (id, title, created_at, updated_at) VALUES ('m', 'Dune', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')";
+
+    async fn add_file(
+        pool: &SqlitePool,
+        id: &str,
+        movie: &str,
+        rel_path: &str,
+    ) -> sqlx::Result<()> {
+        sqlx::query("INSERT INTO media_file (id, movie_id, library_folder_id, rel_path, file_name, file_size, modified_at) VALUES (?, ?, 'f', ?, 'Dune.mkv', 1, '2026-01-01T00:00:00Z')")
+            .bind(id)
+            .bind(movie)
+            .bind(rel_path)
+            .execute(pool)
+            .await
+            .map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn migrations_run_twice_without_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new folder").join("reelvault.db");
+        let pool = open(&path).await.unwrap();
+        sqlx::query(MOVIE).execute(&pool).await.unwrap();
+        pool.close().await;
+
+        let pool = open(&path).await.unwrap();
+        let title: String = sqlx::query_scalar("SELECT title FROM movie")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(title, "Dune");
+    }
+
+    #[tokio::test]
+    async fn foreign_key_is_enforced() {
+        let pool = test_pool().await;
+        sqlx::query(FOLDER).execute(&pool).await.unwrap();
+        let error = add_file(&pool, "a", "no-such-movie", "Dune.mkv")
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .as_database_error()
+                .unwrap()
+                .is_foreign_key_violation()
+        );
+    }
+
+    #[tokio::test]
+    async fn media_path_is_unique_per_folder() {
+        let pool = test_pool().await;
+        sqlx::query(FOLDER).execute(&pool).await.unwrap();
+        sqlx::query(MOVIE).execute(&pool).await.unwrap();
+        add_file(&pool, "a", "m", "SciFi\\Dune.mkv").await.unwrap();
+        // Windows paths ignore case.
+        let error = add_file(&pool, "b", "m", "scifi\\DUNE.mkv")
+            .await
+            .unwrap_err();
+        assert!(error.as_database_error().unwrap().is_unique_violation());
+    }
+
+    #[tokio::test]
+    async fn movie_search_index_ignores_accents() {
+        let pool = test_pool().await;
+        sqlx::query("INSERT INTO movie_fts (movie_id, title, directors) VALUES ('m', 'Amélie', 'Jean-Pierre Jeunet')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let id: String =
+            sqlx::query_scalar("SELECT movie_id FROM movie_fts WHERE movie_fts MATCH ?")
+                .bind("\"amel\"* \"jeunet\"")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(id, "m");
+    }
+}
