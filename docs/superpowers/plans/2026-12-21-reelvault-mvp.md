@@ -118,19 +118,19 @@ src/
 **Files:** Create: `src-tauri/migrations/0001_init.sql`, `src-tauri/src/{db,backup}.rs`. Modify: `lib.rs`
 
 **Interfaces:**
-- Produces: `async fn open(path: &Path) -> AppResult<SqlitePool>`; `async fn test_pool() -> SqlitePool` (khusus tes); `async fn backup_if_due(pool: &SqlitePool, dir: &Path, now: DateTime<Utc>) -> AppResult<Option<PathBuf>>`; `async fn open_or_recover(db: &Path, backups: &Path) -> AppResult<(SqlitePool, bool)>` (`true` = dipulihkan); semua tabel di spec.
+- Produces: `async fn open(path: &Path) -> AppResult<SqlitePool>`; `async fn test_pool() -> SqlitePool` (khusus tes); `async fn backup_if_due(pool: &SqlitePool, dir: &Path, now: DateTime<Utc>) -> AppResult<Option<PathBuf>>`; `async fn open_or_recover(db: &Path, backups: &Path) -> AppResult<(SqlitePool, Startup)>` dengan `enum Startup { Normal, Restored, Reset }`; command `database_status(): "normal" | "restored" | "reset"`, gagal dengan kode `DATABASE_UNAVAILABLE`; semua tabel di spec.
 
-- [ ] Tes gagal:
+- [x] Tes gagal:
   - `migrations_run_twice_without_error`
   - `foreign_key_is_enforced`: `media_file` dengan `movie_id` palsu ditolak
   - `media_path_is_unique_per_folder`: pasangan `library_folder_id` + `rel_path` sama ditolak
   - `fts5_available`: `CREATE VIRTUAL TABLE ... USING fts5` jalan
   - `backup_runs_once_per_day_and_keeps_three`
-  - `corrupt_db_is_restored_from_latest_backup`: file rusak disimpan sebagai `*.corrupt-<waktu>`, hasil `true`
-- [ ] Tulis migrasi sesuai tabel spec. Indeks: `movie(title)`, `movie(release_year)`, `movie(created_at)`, `media_file(movie_id)`, `media_file(fingerprint)`, `watch_progress(last_watched_at)`.
-- [ ] Buat `db.rs` dan `backup.rs`. Backup memakai `VACUUM INTO`, cek rusak memakai `PRAGMA quick_check`.
-- [ ] Sambungkan ke start aplikasi. Lokasi: app local data dir, file `reelvault.db`. Command `was_database_recovered(): bool` untuk Task 7.
-- [ ] Tes lulus. Commit `feat: database and backup`.
+  - `corrupt_db_is_restored_from_latest_backup`: file rusak disimpan sebagai `*.corrupt-<waktu>`, hasil `Restored`
+- [x] Tulis migrasi sesuai tabel spec. Indeks: `movie(title)`, `movie(release_year)`, `movie(created_at)`, `media_file(movie_id)`, `media_file(fingerprint)`, `watch_progress(last_watched_at)`.
+- [x] Buat `db.rs` dan `backup.rs`. Backup memakai `VACUUM INTO`, cek rusak memakai `PRAGMA quick_check`.
+- [x] Sambungkan ke start aplikasi. Lokasi: app local data dir, file `reelvault.db`.
+- [x] Tes lulus. Commit `feat: database and backup`.
 
 ### Task 4: Folder library dan ID drive
 
@@ -223,7 +223,7 @@ src/
 - [ ] Tes gagal: reducer `useScan` memproses started → progress → completed, dan menyimpan ringkasan.
 - [ ] Buat Welcome (tampil bila belum ada folder), pemilih folder Tauri, dan bar progres yang tampil di semua halaman.
 - [ ] Buat Library Management: daftar folder, status drive, scan terakhir, rescan, sembunyikan, folder dikecualikan, daftar file error, relink file hilang.
-- [ ] Tampilkan pemberitahuan bila `was_database_recovered` bernilai true.
+- [ ] Panggil `database_status` saat start. `restored`: beri tahu backup terbaru dipakai. `reset`: beri tahu library mulai kosong dan file lama disimpan. `DATABASE_UNAVAILABLE`: tampilkan ErrorState satu layar penuh, jangan panggil command lain.
 - [ ] Teks konfirmasi hapus folder: "Folder disembunyikan dari library. File film tidak dihapus."
 - [ ] Cek nyata: tambah folder film user. UI tetap lancar saat scan. Tes lulus. Commit `feat: library screens`.
 
