@@ -160,11 +160,12 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
         if ctx.cancel.load(Ordering::Relaxed) {
             return Err(known("SCAN_CANCELLED", "The scan was stopped".into()));
         }
-        let inspected: Vec<_> = stream::iter(batch)
-            .map(|(id, found)| inspect(ctx, &root, id.as_deref(), found))
-            .buffered(PROBES)
-            .collect()
-            .await;
+        // Collected first, so the closure is not kept inside the future, which has to be Send.
+        let inspections: Vec<_> = batch
+            .iter()
+            .map(|(id, found)| inspect(ctx, &root, id.clone(), found.clone()))
+            .collect();
+        let inspected: Vec<_> = stream::iter(inspections).buffered(PROBES).collect().await;
 
         let mut tx = ctx.pool.begin().await?;
         for (id, found, fingerprint, moved_from, probe) in inspected {
@@ -181,7 +182,7 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
             if let Some(old) = moved_from {
                 // A copy found in the same batch may have claimed this row already.
                 if claimed.insert(old.clone()) {
-                    move_file(&mut tx, &old, folder_id, found).await?;
+                    move_file(&mut tx, &old, folder_id, &found).await?;
                     summary.moved += 1;
                     continue;
                 }
@@ -189,7 +190,7 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
             // ponytail: the rare copy that lost its row above is added without details.
             // Probe it here if that ever shows up.
             let Some(probe) = probe else {
-                add_file(&mut tx, folder_id, found, &fingerprint, None, None).await?;
+                add_file(&mut tx, folder_id, &found, &fingerprint, None, None).await?;
                 summary.added += 1;
                 continue;
             };
@@ -204,8 +205,8 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
                 Some(id) => {
                     update_file(
                         &mut tx,
-                        id,
-                        found,
+                        &id,
+                        &found,
                         &fingerprint,
                         info.as_ref(),
                         probe_error.as_deref(),
@@ -217,7 +218,7 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
                     add_file(
                         &mut tx,
                         folder_id,
-                        found,
+                        &found,
                         &fingerprint,
                         info.as_ref(),
                         probe_error.as_deref(),
@@ -311,21 +312,16 @@ async fn reachable_root(
     Err(error)
 }
 
-type Inspected<'a> = (
-    Option<&'a str>,
-    &'a Found,
+type Inspected = (
+    Option<String>,
+    Found,
     std::io::Result<String>,
     Option<String>,
     Option<AppResult<ProbeInfo>>,
 );
 
 /// Fingerprint of one file, then the row it moved from, or else its probe. Waits while a film plays.
-async fn inspect<'a>(
-    ctx: &ScanContext,
-    root: &Path,
-    id: Option<&'a str>,
-    found: &'a Found,
-) -> Inspected<'a> {
+async fn inspect(ctx: &ScanContext, root: &Path, id: Option<String>, found: Found) -> Inspected {
     while ctx.paused.load(Ordering::Relaxed) && !ctx.cancel.load(Ordering::Relaxed) {
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
@@ -336,7 +332,7 @@ async fn inspect<'a>(
             .await
             .unwrap_or_else(|error| Err(std::io::Error::other(error.to_string())))
     };
-    let moved_from = match (&fingerprint, id) {
+    let moved_from = match (&fingerprint, &id) {
         (Ok(fingerprint), None) => moved_from(ctx, fingerprint).await,
         _ => None,
     };
@@ -551,7 +547,7 @@ struct KnownFile {
 }
 
 /// A video file on disk. `rel_path` is relative to the library folder.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Found {
     rel_path: String,
     file_name: String,
