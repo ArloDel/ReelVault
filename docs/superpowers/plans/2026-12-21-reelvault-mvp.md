@@ -74,19 +74,19 @@ src/
 
 **Hasil:** jendela ReelVault terbuka, tema gelap, sidebar bisa diklik.
 
-**Files:** Create: proyek Tauri di root, `src-tauri/src/{lib,error}.rs`, `src/lib/{api,i18n}.ts`, `src/components/layout/AppLayout.tsx`, halaman kosong, `.gitignore`. Test: `src/lib/i18n.test.ts`
+**Files:** Create: proyek Tauri di root, `src-tauri/src/{lib,error}.rs`, `src/lib/{api,i18n}.ts`, `src/components/layout/AppLayout.tsx`, satu halaman pengganti untuk semua rute (di `App.tsx`), `.gitignore`. Test: `src/lib/i18n.test.ts`
 
 **Interfaces:**
 - Produces: `enum AppError` dengan `code()` dan serialisasi `{code, message}`; `type AppResult<T> = Result<T, AppError>`; `t(key: string): string`; `setLanguage(lang: "id" | "en"): void`; `call<T>(command: string, args?: object): Promise<T>`.
 
-- [ ] `git init`. Commit PRD dan `docs/` lebih dulu.
-- [ ] Buat proyek Tauri 2 + React + TypeScript di folder sementara, lalu pindah ke root. PRD tidak boleh tertimpa. Identifier `com.reelvault.desktop`.
-- [ ] Pasang Tailwind, shadcn/ui, React Router, TanStack Query, Vitest.
-- [ ] Tes gagal: `t("nav.home")` = `"Beranda"` untuk `id`, `"Home"` untuk `en`. Key yang tidak ada mengembalikan key itu sendiri.
-- [ ] Buat `i18n.ts`, lalu tes lulus.
-- [ ] Buat layout dan rute: Home, Movies, Genres, Watchlist, Favorites, Recently Watched, Settings. Tanpa Collections.
-- [ ] Cek: `npm run tauri dev` membuka jendela. Semua menu berpindah halaman. Lebar 900 px tetap rapi.
-- [ ] Commit `feat: app foundation`.
+- [x] `git init`. Commit PRD dan `docs/` lebih dulu.
+- [x] Buat proyek Tauri 2 + React + TypeScript di folder sementara, lalu pindah ke root. PRD tidak boleh tertimpa. Identifier `com.reelvault.desktop`.
+- [x] Pasang Tailwind, shadcn/ui, React Router, TanStack Query, Vitest.
+- [x] Tes gagal: `t("nav.home")` = `"Beranda"` untuk `id`, `"Home"` untuk `en`. Key yang tidak ada mengembalikan key itu sendiri.
+- [x] Buat `i18n.ts`, lalu tes lulus.
+- [x] Buat layout dan rute: Home, Movies, Genres, Watchlist, Favorites, Recently Watched, Settings. Tanpa Collections.
+- [x] Cek: `npm run tauri dev` membuka jendela. Semua menu berpindah halaman. Lebar 900 px tetap rapi.
+- [x] Commit `feat: app foundation`.
 
 ### Task 2: Uji MPV (penentu)
 
