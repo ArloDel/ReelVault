@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { t } from "@/lib/i18n";
+import { PlayerSpike } from "@/pages/player/PlayerSpike";
 
 // ponytail: one stand-in for every page. Tasks 7, 9, 14 and 15 replace each use with the real page.
 function PlaceholderPage({ title }: { title: string }) {
@@ -16,6 +17,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
+        <Route path="player-spike" element={<PlayerSpike />} />
         <Route element={<AppLayout />}>
           <Route index element={<PlaceholderPage title="nav.home" />} />
           <Route path="movies" element={<PlaceholderPage title="nav.movies" />} />
