@@ -47,13 +47,13 @@ pub enum Startup {
 /// Opens the database. A damaged one is kept as `*.corrupt-<time>` and replaced.
 /// Any other failure (disk full, newer app version) is returned and the file is left alone.
 pub async fn open_or_recover(db: &Path, backups: &Path) -> AppResult<(SqlitePool, Startup)> {
+    let exists = db.exists();
+    if exists && !is_damaged(db).await? {
+        return Ok((db::open(db).await?, Startup::Normal));
+    }
     let candidates = if backups.exists() { list(backups)? } else { Vec::new() };
-    let healthy = match db.exists() {
-        true => !is_damaged(db).await?,
-        // Gone but backed up: a recovery was cut short, or the file was lost.
-        false => candidates.is_empty(),
-    };
-    if healthy {
+    // Gone but backed up means a recovery was cut short, or the file was lost.
+    if !exists && candidates.is_empty() {
         return Ok((db::open(db).await?, Startup::Normal));
     }
 
@@ -214,6 +214,15 @@ mod tests {
         assert_eq!(startup, Startup::Normal);
         assert_eq!(titles(&pool).await, ["New", "Old", "Oldest"]);
         assert!(quarantined(dir.path()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn healthy_db_does_not_need_the_backup_folder() {
+        let (_dir, path, backups) = library().await;
+        std::fs::remove_dir_all(&backups).unwrap();
+        std::fs::write(&backups, "a file, not a folder").unwrap();
+        let (_, startup) = open_or_recover(&path, &backups).await.unwrap();
+        assert_eq!(startup, Startup::Normal);
     }
 
     #[tokio::test]
