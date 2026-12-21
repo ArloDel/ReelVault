@@ -2,6 +2,7 @@ pub mod error;
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_libmpv::init())
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
