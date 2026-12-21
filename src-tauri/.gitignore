@@ -8,3 +8,6 @@
 
 # mpv DLLs, see docs/spike-mpv.md
 /lib/
+
+# ffprobe, see docs/spike-mpv.md
+/binaries/
