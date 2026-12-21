@@ -97,10 +97,10 @@ src/
 **Interfaces:**
 - Produces: konfigurasi jendela transparan dan bundel DLL yang dipakai Task 13; keputusan A atau B di `docs/spike-mpv.md`.
 
-- [ ] Minta izin unduh `libmpv-2.dll` (build LGPL) dan `libmpv-wrapper.dll`. Minta user path 2 film nyata: satu MKV dengan subtitle dalam, satu MP4.
-- [ ] Pasang `tauri-plugin-libmpv`. Set `transparent: true`. Halaman selain player memakai latar solid.
-- [ ] Buat halaman uji: buka file, pause, seek, tombol React di atas video.
-- [ ] Catat LULUS atau GAGAL untuk tiap baris:
+- [x] Minta izin unduh `libmpv-2.dll` (build LGPL) dan `libmpv-wrapper.dll`. Minta user path 2 film nyata: satu MKV dengan subtitle dalam, satu MP4.
+- [x] Pasang `tauri-plugin-libmpv`. Set `transparent: true`. Halaman selain player memakai latar solid.
+- [x] Buat halaman uji: buka file, pause, seek, tombol React di atas video.
+- [x] Catat LULUS atau GAGAL untuk tiap baris:
   - Video tampil dan tombol di atasnya bisa diklik
   - Resize, minimize, pindah monitor, fullscreen
   - Seek cepat 20 kali, aplikasi tidak crash
@@ -108,8 +108,8 @@ src/
   - Ganti audio track, kecepatan 0.5x sampai 2x
   - Tutup player, buka film lain, 10 kali
   - Installer NSIS: aplikasi terpasang bisa memutar video
-- [ ] Tulis keputusan. **Ada yang GAGAL dan tidak bisa diperbaiki: berhenti, lapor user, bahas cara B.**
-- [ ] Commit `spike: validate mpv embedding`.
+- [x] Tulis keputusan. **Ada yang GAGAL dan tidak bisa diperbaiki: berhenti, lapor user, bahas cara B.**
+- [x] Commit `spike: validate mpv embedding`.
 
 ### Task 3: Database dan backup
 
@@ -173,6 +173,7 @@ src/
 | `2012 (2009).mkv` | 2012 | 2009 |
 | `[Grup] Dune.2021.1080p.mkv` | Dune | 2021 |
 | `Interstellar.mkv` | Interstellar | - |
+| `SITE.TLD-2001_ A Space Odyssey (1968)-1080p.mp4` | 2001 A Space Odyssey | 1968 |
 
 - [ ] Tes gagal: `normalize_title("Spider-Man:  No Way Home")` = `"spider man no way home"`.
 - [ ] Buat `filename.rs`. Tahun dalam kurung menang. Tanpa kurung, pakai angka 1900–2099 terakhir yang bukan kata pertama. Tes lulus.
@@ -328,13 +329,14 @@ src/
 
 **Hasil:** film bisa ditonton di dalam aplikasi dan dilanjutkan nanti.
 
-**Files:** Create: `src/pages/player/PlayerPage.tsx`, `src/components/player/{Controls,Timeline,TrackMenu}.tsx`, `src/lib/{mpv,playQueue}.ts`. Test: `src/lib/{mpv,playQueue}.test.ts`. Delete: `PlayerSpike.tsx`
+**Files:** Create: `src/pages/player/PlayerPage.tsx`, `src/components/player/{Controls,Timeline,TrackMenu}.tsx`, `src/lib/{mpv,playQueue}.ts`. Test: `src/lib/{mpv,playQueue}.test.ts`. Delete: `PlayerSpike.tsx`, rute `player-spike`, dan izin jendela di `capabilities/default.json` yang tidak dipakai lagi
 
 **Interfaces:**
 - Consumes: Task 12, keputusan Task 2.
 - Produces: `openPlayer({ movieId, mediaId?, resume, queue: string[] })`; `parseTracks(trackList): { audio: Track[], subtitles: Track[] }`; `neighbors(queue: string[], id: string): { prev?: string, next?: string }`.
 
 - [ ] Tes gagal: `neighbors` di awal, tengah, akhir daftar; `parseTracks` memisah audio dan subtitle serta menandai yang aktif.
+- [ ] Baca `docs/spike-mpv.md` bagian "Wajib untuk Task 13". Empat aturan itu mengikat.
 - [ ] Buat `mpv.ts`: satu-satunya file yang memanggil plugin. Opsi: `sub-auto=exact`, `keep-open=yes`, `hwdec=auto-safe`, `alang` dan `slang` dari setting.
 - [ ] Buat kontrol PRD 4.6: play/pause, maju/mundur 10 detik, timeline, volume, fullscreen, kecepatan 0.5–2x, subtitle (dan pilih file subtitle), audio, rasio, film sebelum/sesudah.
 - [ ] Pintasan: Space, panah kiri/kanan, panah atas/bawah, F, M, Esc. Kontrol sembunyi setelah 3 detik diam.
