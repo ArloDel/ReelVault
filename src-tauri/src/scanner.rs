@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     future::Future,
     io::{Read, Seek, SeekFrom},
@@ -94,12 +94,7 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
     if !enabled {
         return Err(known("FOLDER_DISABLED", "This folder is turned off".into()));
     }
-    let root = resolve(&*ctx.volumes, &volume_id, &folder_path).ok_or_else(|| {
-        known(
-            "DRIVE_OFFLINE",
-            "The drive of this folder is not connected".into(),
-        )
-    })?;
+    let root = reachable_root(ctx, folder_id, &volume_id, &folder_path).await?;
 
     let excluded: Vec<String> =
         sqlx::query_scalar("SELECT rel_path FROM excluded_folder WHERE library_folder_id = ?")
@@ -124,6 +119,11 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
         .map(|f| (f.rel_path.to_lowercase(), f))
         .collect();
 
+    let seen: HashSet<String> = walked
+        .files
+        .iter()
+        .map(|f| f.rel_path.to_lowercase())
+        .collect();
     let mut summary = ScanSummary::default();
     let mut work = Vec::new();
     let mut revived = Vec::new();
@@ -228,6 +228,30 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
         }
     }
 
+    // Files the walk did not see are only missing if the drive is still here.
+    reachable_root(ctx, folder_id, &volume_id, &folder_path).await?;
+    let present: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, rel_path FROM media_file WHERE library_folder_id = ? AND status <> 'missing'",
+    )
+    .bind(folder_id)
+    .fetch_all(&ctx.pool)
+    .await?;
+    let mut tx = ctx.pool.begin().await?;
+    for (id, rel_path) in present {
+        let unreadable = walked
+            .unreadable
+            .iter()
+            .any(|dir| is_within(&rel_path, dir));
+        if !seen.contains(&rel_path.to_lowercase()) && !unreadable {
+            sqlx::query("UPDATE media_file SET status = 'missing' WHERE id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            summary.missing += 1;
+        }
+    }
+    tx.commit().await?;
+
     sqlx::query("UPDATE library_folder SET last_scanned_at = ? WHERE id = ?")
         .bind(now())
         .bind(folder_id)
@@ -236,18 +260,55 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
     Ok(summary)
 }
 
+/// Root of the folder, after checking that it can be read.
+/// When it cannot, its files are marked `offline` (drive away) or `missing` (folder gone).
+async fn reachable_root(
+    ctx: &ScanContext,
+    folder_id: &str,
+    volume_id: &str,
+    folder_path: &str,
+) -> AppResult<PathBuf> {
+    let (status, error) = match resolve(&*ctx.volumes, volume_id, folder_path) {
+        Some(root) if root.is_dir() => return Ok(root),
+        Some(_) => (
+            "missing",
+            known(
+                "FOLDER_MISSING",
+                "The folder is no longer on its drive".into(),
+            ),
+        ),
+        None => (
+            "offline",
+            known(
+                "DRIVE_OFFLINE",
+                "The drive of this folder is not connected".into(),
+            ),
+        ),
+    };
+    sqlx::query(
+        "UPDATE media_file SET status = ? WHERE library_folder_id = ? AND status = 'available'",
+    )
+    .bind(status)
+    .bind(folder_id)
+    .execute(&ctx.pool)
+    .await?;
+    Err(error)
+}
+
+type Inspected<'a> = (
+    Option<&'a str>,
+    &'a Found,
+    std::io::Result<String>,
+    AppResult<ProbeInfo>,
+);
+
 /// Fingerprint and probe of one file. Waits while a film plays.
 async fn inspect<'a>(
     ctx: &ScanContext,
     root: &Path,
     id: Option<&'a str>,
     found: &'a Found,
-) -> (
-    Option<&'a str>,
-    &'a Found,
-    std::io::Result<String>,
-    AppResult<ProbeInfo>,
-) {
+) -> Inspected<'a> {
     while ctx.paused.load(Ordering::Relaxed) && !ctx.cancel.load(Ordering::Relaxed) {
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
@@ -858,5 +919,173 @@ mod tests {
                     .unwrap();
             assert_eq!(hits, ["m"], "{word}");
         }
+    }
+
+    async fn add_progress(lib: &Library, rel: &str, seconds: i64) {
+        sqlx::query(
+            "INSERT INTO watch_progress (media_file_id, position_sec, last_watched_at)
+             SELECT id, ?, '2026-01-01T00:00:00Z' FROM media_file WHERE rel_path = ?",
+        )
+        .bind(seconds)
+        .bind(rel)
+        .execute(&lib.ctx.pool)
+        .await
+        .unwrap();
+    }
+
+    async fn progress_of(pool: &SqlitePool, rel: &str) -> Option<i64> {
+        sqlx::query_scalar(
+            "SELECT p.position_sec FROM watch_progress p JOIN media_file f ON f.id = p.media_file_id
+             WHERE f.rel_path = ?",
+        )
+        .bind(rel)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn deleted_file_becomes_missing_and_movie_stays() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.write("Alien (1979).mkv");
+        lib.scan().await;
+        add_progress(&lib, "Dune (2021).mkv", 600).await;
+        std::fs::remove_file(lib.dir.path().join("Dune (2021).mkv")).unwrap();
+
+        let summary = lib.scan().await;
+        assert_eq!(summary.missing, 1);
+        assert_eq!(
+            lib.files().await,
+            [
+                row("Alien (1979).mkv", "available", "Alien"),
+                row("Dune (2021).mkv", "missing", "Dune")
+            ]
+        );
+        assert_eq!(
+            progress_of(&lib.ctx.pool, "Dune (2021).mkv").await,
+            Some(600)
+        );
+        assert_eq!(lib.scan().await.missing, 0, "counted once");
+
+        lib.write("Dune (2021).mkv");
+        lib.scan().await;
+        assert_eq!(
+            lib.files().await[1],
+            row("Dune (2021).mkv", "available", "Dune")
+        );
+    }
+
+    #[tokio::test]
+    async fn deleted_library_folder_marks_its_files_missing() {
+        let lib = library().await;
+        let sub = lib.dir.path().join("Films");
+        lib.write("Films\\Dune (2021).mkv");
+        let sub_id = add_folder(&lib.ctx.pool, &WindowsVolumes, &local_dir(&sub).unwrap()).await;
+        // The temp dir itself is already a library folder, so use it directly.
+        assert!(sub_id.is_err());
+        lib.scan().await;
+        std::fs::remove_dir_all(lib.dir.path()).unwrap();
+        let error = scan_folder(&lib.ctx, &lib.folder_id).await.unwrap_err();
+        assert_eq!(error.code(), "FOLDER_MISSING");
+        assert_eq!(lib.files().await[0].1, "missing");
+    }
+
+    /// The temp dir's real drive, which can be unplugged.
+    struct Unpluggable(AtomicBool);
+
+    impl Volumes for Unpluggable {
+        fn id_of(&self, path: &Path) -> AppResult<String> {
+            WindowsVolumes.id_of(path)
+        }
+        fn root_of(&self, volume_id: &str) -> Option<PathBuf> {
+            if self.0.load(Ordering::Relaxed) {
+                WindowsVolumes.root_of(volume_id)
+            } else {
+                None
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn absent_drive_marks_files_offline() {
+        let mut lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.scan().await;
+        lib.ctx.volumes = Arc::new(Unpluggable(AtomicBool::new(false)));
+        let error = scan_folder(&lib.ctx, &lib.folder_id).await.unwrap_err();
+        assert_eq!(error.code(), "DRIVE_OFFLINE");
+        assert_eq!(lib.files().await[0].1, "offline");
+    }
+
+    #[tokio::test]
+    async fn drive_removed_mid_scan_marks_offline_not_missing() {
+        let mut lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.write("Alien (1979).mkv");
+        lib.scan().await;
+        // Gone from the walk, as files are when the drive goes.
+        std::fs::remove_file(lib.dir.path().join("Alien (1979).mkv")).unwrap();
+        lib.write("Heat (1995).mkv");
+        let drive = Arc::new(Unpluggable(AtomicBool::new(true)));
+        lib.ctx.volumes = drive.clone();
+        let probe = lib.ctx.probe.clone();
+        lib.ctx.probe = Arc::new(move |path| {
+            drive.0.store(false, Ordering::Relaxed);
+            probe(path)
+        });
+
+        let error = scan_folder(&lib.ctx, &lib.folder_id).await.unwrap_err();
+
+        assert_eq!(error.code(), "DRIVE_OFFLINE");
+        let statuses: Vec<String> = lib.files().await.into_iter().map(|f| f.1).collect();
+        assert!(statuses.iter().all(|s| s == "offline"), "{statuses:?}");
+    }
+
+    #[tokio::test]
+    async fn unreadable_subfolder_leaves_status_unchanged() {
+        let lib = library().await;
+        lib.write("Locked\\Dune (2021).mkv");
+        lib.write("Alien (1979).mkv");
+        lib.scan().await;
+        let locked = lib.dir.path().join("Locked");
+        let icacls = |args: &[&str]| {
+            let status = std::process::Command::new("icacls")
+                .arg(&locked)
+                .args(args)
+                .output()
+                .unwrap()
+                .status;
+            assert!(status.success());
+        };
+        // Everyone may not list this folder.
+        icacls(&["/deny", "*S-1-1-0:(RD)"]);
+        let summary = lib.scan().await;
+        icacls(&["/remove:d", "*S-1-1-0"]);
+
+        assert_eq!(summary.missing, 0);
+        assert_eq!(
+            lib.files().await[1],
+            row("Locked\\Dune (2021).mkv", "available", "Dune")
+        );
+    }
+
+    #[tokio::test]
+    async fn one_bad_file_does_not_stop_scan() {
+        let lib = library().await;
+        lib.write("bad (2020).mkv");
+        lib.write("Dune (2021).mkv");
+        let summary = lib.scan().await;
+
+        assert_eq!(summary.added, 2);
+        assert_eq!(summary.errors.len(), 1);
+        assert_eq!(summary.errors[0].code, "PROBE_FAILED");
+        let probe_error: Option<String> = sqlx::query_scalar(
+            "SELECT probe_error FROM media_file WHERE rel_path = 'bad (2020).mkv'",
+        )
+        .fetch_one(&lib.ctx.pool)
+        .await
+        .unwrap();
+        assert_eq!(probe_error.as_deref(), Some("broken"));
     }
 }
