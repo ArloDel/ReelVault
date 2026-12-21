@@ -1,6 +1,8 @@
 pub mod backup;
 pub mod db;
 pub mod error;
+pub mod ffprobe;
+pub mod filename;
 pub mod library;
 pub mod volume;
 

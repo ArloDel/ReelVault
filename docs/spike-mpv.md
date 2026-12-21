@@ -11,8 +11,11 @@ Diuji 2026-12-21 di Windows 11, RTX 3050 Laptop, layar 1536 x 864 skala 125%.
 | `tauri-plugin-libmpv` + `-api` | 0.3.2 | - |
 | `libmpv-2.dll` (LGPL, x86_64) | zhongfly/mpv-winbuild 2026-12-20-ec87451370 | `6b21e1873a82c0957cb10b94226cf5854122330ade171d3bffc82da6ec5688f8` |
 | `libmpv-wrapper.dll` | nini22P/libmpv-wrapper v0.1.1 | `d2ff8b2edcd34d2968e544adaa915e5e5c48eb1a0995945005269c2af119a492` |
+| `ffprobe.exe` (LGPL v3, Task 5) | BtbN/FFmpeg-Builds autobuild-2026-12-20-12-53, `ffmpeg-n9.1-55-g7b14643730-win64-lgpl-9.1.zip` | `73d47bd4e22331c0512db0c772e449aec9c623d70dbc94fe8fc4981cabe5204c` |
 
 Kedua DLL tidak masuk Git (104 MB). Taruh di `src-tauri/lib/` sebelum build. Tanpa DLL itu, build gagal.
+
+`ffprobe.exe` (138 MB) juga tidak masuk Git. Taruh sebagai `src-tauri/binaries/ffprobe-x86_64-pc-windows-msvc.exe`. Tanpa file itu, build dan tes gagal.
 
 ## Hasil
 

@@ -163,7 +163,7 @@ src/
 **Interfaces:**
 - Produces: `struct ParsedName { title: String, year: Option<i32> }`; `fn parse_name(file_name: &str) -> ParsedName`; `fn normalize_title(title: &str) -> String`; `struct ProbeInfo { container, duration_sec: Option<i64>, width: Option<i64>, height: Option<i64>, video_codec: Option<String>, audio_codec: Option<String> }`; `async fn probe(bin: &Path, file: &Path) -> AppResult<ProbeInfo>`.
 
-- [ ] Tes gagal untuk `parse_name`:
+- [x] Tes gagal untuk `parse_name`:
 
 | Input | Judul | Tahun |
 |---|---|---|
@@ -174,14 +174,15 @@ src/
 | `2012 (2009).mkv` | 2012 | 2009 |
 | `[Grup] Dune.2021.1080p.mkv` | Dune | 2021 |
 | `Interstellar.mkv` | Interstellar | - |
+| `Blade Runner 2049.mkv` | Blade Runner 2049 | - |
 | `SITE.TLD-2001_ A Space Odyssey (1968)-1080p.mp4` | 2001 A Space Odyssey | 1968 |
 
-- [ ] Tes gagal: `normalize_title("Spider-Man:  No Way Home")` = `"spider man no way home"`.
-- [ ] Buat `filename.rs`. Tahun dalam kurung menang. Tanpa kurung, pakai angka 1900–2099 terakhir yang bukan kata pertama. Tes lulus.
-- [ ] Minta izin unduh FFmpeg LGPL (`ffprobe.exe` dibundel, `ffmpeg.exe` hanya untuk membuat klip tes).
-- [ ] Tes gagal: klip MKV 320x240 memberi `width=320`, `height=240`, durasi 1; file teks bernama `.mkv` memberi kode `PROBE_FAILED`; proses lewat 30 detik dihentikan dengan kode `PROBE_TIMEOUT`.
-- [ ] Buat `ffprobe.rs` (`-print_format json -show_format -show_streams`, tanpa jendela konsol). Tes lulus.
-- [ ] Commit `feat: filename parser and ffprobe`.
+- [x] Tes gagal: `normalize_title("Spider-Man:  No Way Home")` = `"spider man no way home"`.
+- [x] Buat `filename.rs`. Tahun dalam kurung menang. Tanpa kurung, pakai angka 1900 sampai tahun depan yang terakhir dan bukan kata pertama. Tes lulus.
+- [x] Minta izin unduh FFmpeg LGPL (`ffprobe.exe` dibundel, `ffmpeg.exe` hanya untuk membuat klip tes).
+- [x] Tes gagal: klip MKV 320x240 memberi `width=320`, `height=240`, durasi 1; file teks bernama `.mkv` memberi kode `PROBE_FAILED`; proses lewat 30 detik dihentikan dengan kode `PROBE_TIMEOUT`.
+- [x] Buat `ffprobe.rs` (`-print_format json -show_format -show_streams`, tanpa jendela konsol). Tes lulus.
+- [x] Commit `feat: filename parser and ffprobe`.
 
 ### Task 6: Scanner
 
@@ -209,6 +210,7 @@ src/
   - `interrupted_scan_resumes`: scan dibatalkan, ulang, hasil lengkap
   - `source_files_are_untouched`: isi dan tanggal ubah sama sebelum dan sesudah
   - `relink_outside_library_is_rejected`: kode `NOT_IN_LIBRARY`
+- [ ] Lokasi FFprobe saat jalan: `ffprobe.exe` di folder yang sama dengan `reelvault.exe` (`externalBin`).
 - [ ] Buat `scanner.rs`. Baca folder dengan `walkdir` di `spawn_blocking`, simpan tiap 50 file per transaksi, probe 2 sekaligus. Satu scan pada satu waktu. Event progres paling banyak 5 kali per detik.
 - [ ] Panggil `refresh_availability` saat start dan saat jendela aktif lagi.
 - [ ] Tes lulus. Commit `feat: media scanner`.
