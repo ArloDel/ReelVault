@@ -1219,4 +1219,60 @@ mod tests {
         .unwrap();
         assert_eq!(probe_error.as_deref(), Some("broken"));
     }
+
+    #[tokio::test]
+    async fn interrupted_scan_resumes() {
+        let mut lib = library().await;
+        lib.write("Old (2000).mkv");
+        lib.scan().await;
+        std::fs::remove_file(lib.dir.path().join("Old (2000).mkv")).unwrap();
+        for n in 0..BATCH + 10 {
+            lib.write(&format!("Film {n} (2001).mkv"));
+        }
+        let cancel = lib.ctx.cancel.clone();
+        let probe = lib.ctx.probe.clone();
+        lib.ctx.probe = Arc::new(move |path| {
+            cancel.store(true, Ordering::Relaxed);
+            probe(path)
+        });
+
+        let error = scan_folder(&lib.ctx, &lib.folder_id).await.unwrap_err();
+        assert_eq!(error.code(), "SCAN_CANCELLED");
+        assert_eq!(
+            lib.count("media_file").await,
+            1 + BATCH as i64,
+            "the first batch is kept"
+        );
+        let old = lib
+            .files()
+            .await
+            .into_iter()
+            .find(|f| f.0 == "Old (2000).mkv")
+            .unwrap();
+        assert_eq!(
+            old.1, "available",
+            "a stopped scan does not judge what it did not see"
+        );
+
+        lib.ctx.cancel.store(false, Ordering::Relaxed);
+        let summary = lib.scan().await;
+        assert_eq!(
+            (summary.added, summary.unchanged, summary.missing),
+            (10, BATCH as u32, 1)
+        );
+    }
+
+    #[tokio::test]
+    async fn scan_waits_while_a_film_plays() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.ctx.paused.store(true, Ordering::Relaxed);
+        let ctx = lib.ctx.clone();
+        let id = lib.folder_id.clone();
+        let scan = tokio::spawn(async move { scan_folder(&ctx, &id).await });
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(lib.probed.lock().unwrap().is_empty());
+        lib.ctx.paused.store(false, Ordering::Relaxed);
+        assert_eq!(scan.await.unwrap().unwrap().added, 1);
+    }
 }
