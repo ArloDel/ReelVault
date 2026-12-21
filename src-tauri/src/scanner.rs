@@ -346,6 +346,39 @@ pub async fn scan_library(
     Ok(results)
 }
 
+/// Marks files on drives that went away as `offline`. Returns the folders whose drive came back,
+/// which need a scan.
+pub async fn refresh_availability(ctx: &ScanContext) -> AppResult<Vec<String>> {
+    let folders: Vec<(String, String, String, bool)> = sqlx::query_as(
+        "SELECT id, volume_id, rel_path,
+            EXISTS (SELECT 1 FROM media_file WHERE library_folder_id = library_folder.id AND status = 'offline')
+         FROM library_folder WHERE removed_at IS NULL AND is_enabled = 1",
+    )
+    .fetch_all(&ctx.pool)
+    .await?;
+    let mut back = Vec::new();
+    for (id, volume_id, folder_path, has_offline) in folders {
+        match resolve(&*ctx.volumes, &volume_id, &folder_path) {
+            Some(root) if root.is_dir() => {
+                if has_offline {
+                    back.push(id);
+                }
+            }
+            // A folder gone from a drive that is here waits for its scan.
+            Some(_) => {}
+            None => {
+                sqlx::query(
+                    "UPDATE media_file SET status = 'offline' WHERE library_folder_id = ? AND status = 'available'",
+                )
+                .bind(&id)
+                .execute(&ctx.pool)
+                .await?;
+            }
+        }
+    }
+    Ok(back)
+}
+
 /// Fingerprint of one file, then the row it moved from, or else its probe. Waits while a film plays.
 async fn inspect(ctx: &ScanContext, root: &Path, id: Option<String>, found: Found) -> Inspected {
     while ctx.paused.load(Ordering::Relaxed) && !ctx.cancel.load(Ordering::Relaxed) {
@@ -1344,6 +1377,29 @@ mod tests {
         assert_eq!(
             scan_library(&lib.ctx, Some(&other_id)).await.unwrap().len(),
             1
+        );
+    }
+
+    #[tokio::test]
+    async fn drive_coming_back_is_reported() {
+        let mut lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.scan().await;
+        let drive = Arc::new(Unpluggable(AtomicBool::new(false)));
+        lib.ctx.volumes = drive.clone();
+        assert!(refresh_availability(&lib.ctx).await.unwrap().is_empty());
+        assert_eq!(lib.files().await[0].1, "offline");
+
+        drive.0.store(true, Ordering::Relaxed);
+        assert_eq!(
+            refresh_availability(&lib.ctx).await.unwrap(),
+            [lib.folder_id.clone()]
+        );
+        lib.scan().await;
+        assert_eq!(lib.files().await[0].1, "available");
+        assert!(
+            refresh_availability(&lib.ctx).await.unwrap().is_empty(),
+            "nothing left to bring back"
         );
     }
 }
