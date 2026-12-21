@@ -252,18 +252,18 @@ struct FolderRow {
 }
 
 /// `E:\Films\Movies` -> `Films\Movies`
-fn path_from_root(path: &Path) -> AppResult<String> {
+pub(crate) fn path_from_root(path: &Path) -> AppResult<String> {
     let rest: PathBuf = path.components().skip(2).collect();
     Ok(text(&rest)?.to_owned())
 }
 
-fn text(path: &Path) -> AppResult<&str> {
+pub(crate) fn text(path: &Path) -> AppResult<&str> {
     path.to_str()
         .ok_or_else(|| AppError::Internal(format!("Path is not valid Unicode: {}", path.display())))
 }
 
 /// True when `path` is `parent` or lies under it. Ignores case, as Windows does.
-fn is_within(path: &str, parent: &str) -> bool {
+pub(crate) fn is_within(path: &str, parent: &str) -> bool {
     Path::new(&path.to_lowercase()).starts_with(parent.to_lowercase())
 }
 
