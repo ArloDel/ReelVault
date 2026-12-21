@@ -124,6 +124,32 @@ pub async fn list_folders(
     Ok(folders)
 }
 
+/// A disabled folder stays listed but is not scanned.
+pub async fn set_enabled(pool: &SqlitePool, id: &str, enabled: bool) -> AppResult<()> {
+    let result =
+        sqlx::query("UPDATE library_folder SET is_enabled = ? WHERE id = ? AND removed_at IS NULL")
+            .bind(enabled)
+            .bind(id)
+            .execute(pool)
+            .await?;
+    found(result.rows_affected())
+}
+
+fn found(rows: u64) -> AppResult<()> {
+    if rows == 0 {
+        Err(unknown_folder())
+    } else {
+        Ok(())
+    }
+}
+
+fn unknown_folder() -> AppError {
+    AppError::Known {
+        code: "LIBRARY_FOLDER_UNKNOWN",
+        message: "This folder is not in the library".into(),
+    }
+}
+
 #[derive(sqlx::FromRow)]
 struct FolderRow {
     id: String,
@@ -247,5 +273,18 @@ mod tests {
         );
         dir.close().unwrap();
         assert_eq!(status(&pool, &WindowsVolumes).await, FolderStatus::Missing);
+    }
+
+    #[tokio::test]
+    async fn folder_can_be_disabled_and_enabled() {
+        let pool = test_pool().await;
+        let id = add(&pool, "E:\\Movies").await.unwrap();
+        for enabled in [false, true] {
+            set_enabled(&pool, &id, enabled).await.unwrap();
+            assert_eq!(
+                list_folders(&pool, &drives()).await.unwrap()[0].is_enabled,
+                enabled
+            );
+        }
     }
 }
