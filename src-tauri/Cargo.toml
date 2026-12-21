@@ -25,6 +25,7 @@ tauri-plugin-libmpv = "0.3.2"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros", "chrono"] }
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
 uuid = { version = "1.29.3", features = ["v4"] }
+regex = "1.13.2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
