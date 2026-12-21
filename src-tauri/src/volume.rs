@@ -28,16 +28,25 @@ pub fn resolve(volumes: &dyn Volumes, volume_id: &str, rel_path: &str) -> Option
 
 /// Checks a folder picked by the user and returns its real path on a local drive.
 pub fn local_dir(path: &Path) -> AppResult<PathBuf> {
+    local_path(path, Path::is_dir, "FOLDER_NOT_FOUND", "Folder")
+}
+
+fn local_path(
+    path: &Path,
+    wanted: fn(&Path) -> bool,
+    code: &'static str,
+    kind: &str,
+) -> AppResult<PathBuf> {
     // Before touching the disk: an unreachable server would block for a long time.
     reject_network(path)?;
     // Real casing, and the real drive behind `subst`, junctions, and mapped network drives.
     let real = path
         .canonicalize()
         .ok()
-        .filter(|real| real.is_dir())
+        .filter(|real| wanted(real))
         .ok_or_else(|| AppError::Known {
-            code: "FOLDER_NOT_FOUND",
-            message: format!("Folder not found: {}", path.display()),
+            code,
+            message: format!("{kind} not found: {}", path.display()),
         })?;
     reject_network(&real)?;
     Ok(match real.components().next() {
