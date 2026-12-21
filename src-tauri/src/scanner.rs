@@ -155,6 +155,7 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
     let total = summary.unchanged as usize + work.len();
     let mut done = summary.unchanged as usize;
     let mut last_progress: Option<Instant> = None;
+    let mut claimed = HashSet::new();
     for batch in work.chunks(BATCH) {
         if ctx.cancel.load(Ordering::Relaxed) {
             return Err(known("SCAN_CANCELLED", "The scan was stopped".into()));
@@ -166,7 +167,7 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
             .await;
 
         let mut tx = ctx.pool.begin().await?;
-        for (id, found, fingerprint, probe) in inspected {
+        for (id, found, fingerprint, moved_from, probe) in inspected {
             let path = root.join(&found.rel_path).to_string_lossy().into_owned();
             let fingerprint = match fingerprint {
                 Ok(fingerprint) => fingerprint,
@@ -176,6 +177,21 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
                         .push(file_error(path, "READ_FAILED", error.to_string()));
                     continue;
                 }
+            };
+            if let Some(old) = moved_from {
+                // A copy found in the same batch may have claimed this row already.
+                if claimed.insert(old.clone()) {
+                    move_file(&mut tx, &old, folder_id, found).await?;
+                    summary.moved += 1;
+                    continue;
+                }
+            }
+            // ponytail: the rare copy that lost its row above is added without details.
+            // Probe it here if that ever shows up.
+            let Some(probe) = probe else {
+                add_file(&mut tx, folder_id, found, &fingerprint, None, None).await?;
+                summary.added += 1;
+                continue;
             };
             let probe_error = probe.as_ref().err().map(|error| error.to_string());
             if let Err(error) = &probe {
@@ -299,10 +315,11 @@ type Inspected<'a> = (
     Option<&'a str>,
     &'a Found,
     std::io::Result<String>,
-    AppResult<ProbeInfo>,
+    Option<String>,
+    Option<AppResult<ProbeInfo>>,
 );
 
-/// Fingerprint and probe of one file. Waits while a film plays.
+/// Fingerprint of one file, then the row it moved from, or else its probe. Waits while a film plays.
 async fn inspect<'a>(
     ctx: &ScanContext,
     root: &Path,
@@ -319,8 +336,59 @@ async fn inspect<'a>(
             .await
             .unwrap_or_else(|error| Err(std::io::Error::other(error.to_string())))
     };
-    let probe = (ctx.probe)(path).await;
-    (id, found, fingerprint, probe)
+    let moved_from = match (&fingerprint, id) {
+        (Ok(fingerprint), None) => moved_from(ctx, fingerprint).await,
+        _ => None,
+    };
+    let probe = match moved_from {
+        Some(_) => None,
+        None => Some((ctx.probe)(path).await),
+    };
+    (id, found, fingerprint, moved_from, probe)
+}
+
+/// A known file with this fingerprint that is no longer where it was, or sits in a removed folder.
+/// A file on a drive that is away counts as still there, so a copy is not taken for a move.
+async fn moved_from(ctx: &ScanContext, fingerprint: &str) -> Option<String> {
+    let files: Vec<(String, String, String, String, bool)> = sqlx::query_as(
+        "SELECT f.id, lf.volume_id, lf.rel_path, f.rel_path, lf.removed_at IS NOT NULL
+         FROM media_file f JOIN library_folder lf ON lf.id = f.library_folder_id WHERE f.fingerprint = ?",
+    )
+    .bind(fingerprint)
+    .fetch_all(&ctx.pool)
+    .await
+    .ok()?;
+    files
+        .into_iter()
+        .find_map(|(id, volume_id, folder, file, removed)| {
+            let rel = Path::new(&folder).join(file);
+            let gone =
+                || resolve(&*ctx.volumes, &volume_id, rel.to_str()?).map(|path| !path.exists());
+            (removed || gone() == Some(true)).then_some(id)
+        })
+}
+
+/// Points an existing row at the file's new place. Its id, film, and watch progress stay.
+async fn move_file(
+    conn: &mut SqliteConnection,
+    id: &str,
+    folder_id: &str,
+    found: &Found,
+) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE media_file SET library_folder_id = ?, rel_path = ?, file_name = ?, file_size = ?,
+            modified_at = ?, status = 'available'
+         WHERE id = ?",
+    )
+    .bind(folder_id)
+    .bind(&found.rel_path)
+    .bind(&found.file_name)
+    .bind(found.size)
+    .bind(&found.modified_at)
+    .bind(id)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 async fn add_file(
@@ -596,7 +664,7 @@ mod tests {
     use crate::{
         db::test_pool,
         error::AppError,
-        library::{add_folder, exclude_folder},
+        library::{add_folder, exclude_folder, remove_folder},
         volume::{WindowsVolumes, local_dir},
     };
 
@@ -942,6 +1010,73 @@ mod tests {
         .fetch_optional(pool)
         .await
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn moved_file_keeps_id_and_progress() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.scan().await;
+        add_progress(&lib, "Dune (2021).mkv", 600).await;
+        std::fs::create_dir(lib.dir.path().join("SciFi")).unwrap();
+        std::fs::rename(
+            lib.dir.path().join("Dune (2021).mkv"),
+            lib.dir.path().join("SciFi\\Dune 2021.mkv"),
+        )
+        .unwrap();
+
+        let summary = lib.scan().await;
+
+        assert_eq!((summary.moved, summary.added, summary.missing), (1, 0, 0));
+        assert_eq!(
+            lib.files().await,
+            [row("SciFi\\Dune 2021.mkv", "available", "Dune")]
+        );
+        assert_eq!(
+            progress_of(&lib.ctx.pool, "SciFi\\Dune 2021.mkv").await,
+            Some(600)
+        );
+        assert_eq!(
+            *lib.probed.lock().unwrap(),
+            ["Dune (2021).mkv"],
+            "a move needs no probe"
+        );
+    }
+
+    #[tokio::test]
+    async fn copy_of_a_file_is_a_second_file() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.scan().await;
+        std::fs::copy(
+            lib.dir.path().join("Dune (2021).mkv"),
+            lib.dir.path().join("Copy.mkv"),
+        )
+        .unwrap();
+        let summary = lib.scan().await;
+        assert_eq!((summary.moved, summary.added), (0, 1));
+    }
+
+    #[tokio::test]
+    async fn file_from_removed_folder_keeps_id_and_progress() {
+        let lib = library().await;
+        lib.write("SciFi\\Dune (2021).mkv");
+        lib.scan().await;
+        add_progress(&lib, "SciFi\\Dune (2021).mkv", 600).await;
+        remove_folder(&lib.ctx.pool, &lib.folder_id).await.unwrap();
+        let sub = local_dir(&lib.dir.path().join("SciFi")).unwrap();
+        let sub_id = add_folder(&lib.ctx.pool, &WindowsVolumes, &sub)
+            .await
+            .unwrap();
+
+        let summary = scan_folder(&lib.ctx, &sub_id).await.unwrap();
+
+        assert_eq!((summary.moved, summary.added), (1, 0));
+        assert_eq!(
+            progress_of(&lib.ctx.pool, "Dune (2021).mkv").await,
+            Some(600)
+        );
+        assert_eq!(lib.count("media_file").await, 1);
     }
 
     #[tokio::test]
