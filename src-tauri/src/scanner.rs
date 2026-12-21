@@ -63,7 +63,7 @@ pub struct ScanProgress {
     pub current_file: String,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanSummary {
     pub added: u32,
@@ -85,7 +85,7 @@ impl ScanSummary {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanFileError {
     pub path: String,
@@ -879,6 +879,95 @@ fn file_error(path: String, code: &str, message: String) -> ScanFileError {
         path,
         code: code.to_owned(),
         message,
+    }
+}
+
+/// What the window calls. Scans run in the background and report through events:
+/// `scan_started`, `scan_progress`, one `scan_error` per failed folder, then `scan_completed`.
+pub mod commands {
+    use std::{path::PathBuf, sync::Arc};
+
+    use serde::Serialize;
+    use sqlx::SqlitePool;
+    use tauri::{AppHandle, Emitter, Manager, State};
+
+    use super::{Running, ScanContext, ScanSummary, Scanner};
+    use crate::{
+        error::AppResult,
+        ffprobe,
+        volume::{WindowsVolumes, local_file},
+    };
+
+    /// The app's scanner. FFprobe ships next to the app's exe.
+    pub fn scanner(app: &AppHandle, pool: SqlitePool) -> AppResult<Scanner> {
+        let bin = std::env::current_exe()?.with_file_name("ffprobe.exe");
+        let window = app.clone();
+        Ok(Scanner::new(ScanContext {
+            pool,
+            volumes: Arc::new(WindowsVolumes),
+            probe: Arc::new(move |file| {
+                let bin = bin.clone();
+                Box::pin(async move { ffprobe::probe(&bin, &file).await })
+            }),
+            paused: Arc::default(),
+            cancel: Arc::default(),
+            on_progress: Arc::new(move |progress| {
+                let _ = window.emit("scan_progress", progress);
+            }),
+        }))
+    }
+
+    #[derive(Clone, Serialize)]
+    struct Completed {
+        summary: ScanSummary,
+    }
+
+    fn start(app: AppHandle, running: Running, targets: Vec<Option<String>>) {
+        tauri::async_runtime::spawn(async move {
+            let _running = running;
+            let ctx = app.state::<Scanner>().ctx.clone();
+            let _ = app.emit("scan_started", ());
+            let (summary, errors) = super::run(&ctx, targets).await;
+            for error in errors {
+                let _ = app.emit("scan_error", error);
+            }
+            let _ = app.emit("scan_completed", Completed { summary });
+        });
+    }
+
+    /// Starts a scan of one folder, or of every enabled folder.
+    #[tauri::command]
+    pub fn scan_library(
+        app: AppHandle,
+        scanner: State<Scanner>,
+        folder_id: Option<String>,
+    ) -> AppResult<()> {
+        start(app, scanner.begin()?, vec![folder_id]);
+        Ok(())
+    }
+
+    /// Stops the running scan after its current batch. What it saved stays.
+    #[tauri::command]
+    pub fn cancel_scan(scanner: State<Scanner>) {
+        scanner
+            .ctx
+            .cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Returns the folders whose drive came back.
+    #[tauri::command]
+    pub async fn refresh_availability(scanner: State<'_, Scanner>) -> AppResult<Vec<String>> {
+        super::refresh_availability(&scanner.ctx).await
+    }
+
+    #[tauri::command]
+    pub async fn relink_media(
+        scanner: State<'_, Scanner>,
+        media_id: String,
+        path: PathBuf,
+    ) -> AppResult<()> {
+        super::relink_media(&scanner.ctx, &media_id, &local_file(&path)?).await
     }
 }
 
