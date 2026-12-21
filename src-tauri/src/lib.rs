@@ -2,9 +2,47 @@ pub mod backup;
 pub mod db;
 pub mod error;
 
+use std::path::Path;
+
+use sqlx::SqlitePool;
+use tauri::{Manager, State};
+
+use backup::Startup;
+use error::{AppError, AppResult};
+
+/// Holds the failure too, so the window can explain it instead of never opening.
+struct DatabaseStatus(Result<Startup, String>);
+
+#[tauri::command]
+fn database_status(status: State<DatabaseStatus>) -> AppResult<Startup> {
+    status.0.clone().map_err(|message| AppError::Known { code: "DATABASE_UNAVAILABLE", message })
+}
+
+async fn start_database(dir: &Path) -> AppResult<(SqlitePool, Startup)> {
+    let backups = dir.join("backups");
+    let (pool, startup) = backup::open_or_recover(&dir.join("reelvault.db"), &backups).await?;
+    let background = pool.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = backup::backup_if_due(&background, &backups, chrono::Utc::now()).await {
+            eprintln!("database backup failed: {error}");
+        }
+    });
+    Ok((pool, startup))
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_libmpv::init())
+        .invoke_handler(tauri::generate_handler![database_status])
+        .setup(|app| {
+            let dir = app.path().app_local_data_dir()?;
+            let status = tauri::async_runtime::block_on(start_database(&dir)).map(|(pool, startup)| {
+                app.manage(pool);
+                startup
+            });
+            app.manage(DatabaseStatus(status.map_err(|error| error.to_string())));
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
