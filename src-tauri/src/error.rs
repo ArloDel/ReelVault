@@ -6,7 +6,10 @@ pub type AppResult<T> = Result<T, AppError>;
 #[derive(Debug)]
 pub enum AppError {
     /// A case the UI knows how to explain, e.g. `DRIVE_OFFLINE`.
-    Known { code: &'static str, message: String },
+    Known {
+        code: &'static str,
+        message: String,
+    },
     Internal(String),
 }
 
@@ -63,7 +66,10 @@ mod tests {
 
     #[test]
     fn serializes_to_code_and_message() {
-        let known = AppError::Known { code: "DRIVE_OFFLINE", message: "Drive E: is gone".into() };
+        let known = AppError::Known {
+            code: "DRIVE_OFFLINE",
+            message: "Drive E: is gone".into(),
+        };
         assert_eq!(
             serde_json::to_value(known).unwrap(),
             json!({ "code": "DRIVE_OFFLINE", "message": "Drive E: is gone" })

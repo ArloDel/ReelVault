@@ -10,7 +10,11 @@ const NAME_FORMAT: &str = "reelvault-%Y%m%dT%H%M%SZ.db";
 const KEEP: usize = 3;
 
 /// Writes a backup when the newest one is a day old. Returns its path.
-pub async fn backup_if_due(pool: &SqlitePool, dir: &Path, now: DateTime<Utc>) -> AppResult<Option<PathBuf>> {
+pub async fn backup_if_due(
+    pool: &SqlitePool,
+    dir: &Path,
+    now: DateTime<Utc>,
+) -> AppResult<Option<PathBuf>> {
     std::fs::create_dir_all(dir)?;
     // Backups dated in the future mean the clock was set back. They must not block new ones.
     let is_recent = |time: &DateTime<Utc>| *time <= now && now - *time < TimeDelta::days(1);
@@ -23,7 +27,10 @@ pub async fn backup_if_due(pool: &SqlitePool, dir: &Path, now: DateTime<Utc>) ->
     if tmp.exists() {
         std::fs::remove_file(&tmp)?;
     }
-    sqlx::query("VACUUM INTO ?").bind(tmp.to_string_lossy()).execute(pool).await?;
+    sqlx::query("VACUUM INTO ?")
+        .bind(tmp.to_string_lossy())
+        .execute(pool)
+        .await?;
     let path = dir.join(now.format(NAME_FORMAT).to_string());
     std::fs::rename(&tmp, &path)?;
 
@@ -51,7 +58,11 @@ pub async fn open_or_recover(db: &Path, backups: &Path) -> AppResult<(SqlitePool
     if exists && !is_damaged(db).await? {
         return Ok((db::open(db).await?, Startup::Normal));
     }
-    let candidates = if backups.exists() { list(backups)? } else { Vec::new() };
+    let candidates = if backups.exists() {
+        list(backups)?
+    } else {
+        Vec::new()
+    };
     // Gone but backed up means a recovery was cut short, or the file was lost.
     if !exists && candidates.is_empty() {
         return Ok((db::open(db).await?, Startup::Normal));
@@ -89,21 +100,26 @@ async fn is_damaged(path: &Path) -> AppResult<bool> {
     }
     match quick_check(path).await {
         Ok(result) => Ok(result != "ok"),
-        Err(sqlx::Error::Database(error)) if is_corruption_code(error.code().as_deref()) => Ok(true),
+        Err(sqlx::Error::Database(error)) if is_corruption_code(error.code().as_deref()) => {
+            Ok(true)
+        }
         Err(error) => Err(error.into()),
     }
 }
 
 async fn quick_check(path: &Path) -> sqlx::Result<String> {
     let mut connection = SqliteConnectOptions::new().filename(path).connect().await?;
-    let result = sqlx::query_scalar("PRAGMA quick_check(1)").fetch_one(&mut connection).await;
+    let result = sqlx::query_scalar("PRAGMA quick_check(1)")
+        .fetch_one(&mut connection)
+        .await;
     connection.close().await?; // Windows cannot rename a file that is still open.
     result
 }
 
 /// SQLITE_CORRUPT (11) or SQLITE_NOTADB (26). The low byte of an extended code is the primary one.
 fn is_corruption_code(code: Option<&str>) -> bool {
-    code.and_then(|c| c.parse::<u32>().ok()).is_some_and(|c| matches!(c & 0xff, 11 | 26))
+    code.and_then(|c| c.parse::<u32>().ok())
+        .is_some_and(|c| matches!(c & 0xff, 11 | 26))
 }
 
 /// Backups in `dir`, newest first. Other files are ignored.
@@ -111,7 +127,9 @@ fn list(dir: &Path) -> AppResult<Vec<(DateTime<Utc>, PathBuf)>> {
     let mut backups = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
-        if let Ok(time) = NaiveDateTime::parse_from_str(&entry.file_name().to_string_lossy(), NAME_FORMAT) {
+        if let Ok(time) =
+            NaiveDateTime::parse_from_str(&entry.file_name().to_string_lossy(), NAME_FORMAT)
+        {
             backups.push((time.and_utc(), entry.path()));
         }
     }
@@ -124,20 +142,27 @@ mod tests {
     use super::*;
 
     async fn add_movie(pool: &SqlitePool, title: &str) {
-        sqlx::query("INSERT INTO movie (id, title, created_at, updated_at) VALUES (?1, ?1, '', '')")
-            .bind(title)
-            .execute(pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO movie (id, title, created_at, updated_at) VALUES (?1, ?1, '', '')",
+        )
+        .bind(title)
+        .execute(pool)
+        .await
+        .unwrap();
     }
 
     async fn titles(pool: &SqlitePool) -> Vec<String> {
-        sqlx::query_scalar("SELECT title FROM movie ORDER BY title").fetch_all(pool).await.unwrap()
+        sqlx::query_scalar("SELECT title FROM movie ORDER BY title")
+            .fetch_all(pool)
+            .await
+            .unwrap()
     }
 
     fn names(dir: &Path) -> Vec<String> {
-        let mut names: Vec<_> =
-            std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
         names.sort();
         names
     }
@@ -153,23 +178,54 @@ mod tests {
         let pool = db::open(&dir.path().join("reelvault.db")).await.unwrap();
         add_movie(&pool, "Dune").await;
 
-        let first = backup_if_due(&pool, &backups, day(0)).await.unwrap().unwrap();
+        let first = backup_if_due(&pool, &backups, day(0))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(titles(&db::open(&first).await.unwrap()).await, ["Dune"]);
-        assert!(backup_if_due(&pool, &backups, day(1) - TimeDelta::seconds(1)).await.unwrap().is_none());
+        assert!(
+            backup_if_due(&pool, &backups, day(1) - TimeDelta::seconds(1))
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         for n in 1..5 {
-            assert!(backup_if_due(&pool, &backups, day(n)).await.unwrap().is_some());
+            assert!(
+                backup_if_due(&pool, &backups, day(n))
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
         }
-        let kept: Vec<_> = names(&backups).into_iter().filter(|n| n.ends_with(".db")).collect();
-        assert_eq!(kept, ["reelvault-20260103T080000Z.db", "reelvault-20260104T080000Z.db", "reelvault-20260105T080000Z.db"]);
+        let kept: Vec<_> = names(&backups)
+            .into_iter()
+            .filter(|n| n.ends_with(".db"))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                "reelvault-20260103T080000Z.db",
+                "reelvault-20260104T080000Z.db",
+                "reelvault-20260105T080000Z.db"
+            ]
+        );
     }
 
     #[tokio::test]
     async fn clock_set_back_does_not_stop_backups() {
         let dir = tempfile::tempdir().unwrap();
         let pool = db::open(&dir.path().join("reelvault.db")).await.unwrap();
-        backup_if_due(&pool, dir.path(), day(400)).await.unwrap().unwrap();
-        assert!(backup_if_due(&pool, dir.path(), day(0)).await.unwrap().is_some());
+        backup_if_due(&pool, dir.path(), day(400))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            backup_if_due(&pool, dir.path(), day(0))
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -179,7 +235,10 @@ mod tests {
         std::fs::create_dir(&backups).unwrap();
         std::fs::write(backups.join("backup.tmp"), "half written").unwrap();
         let pool = db::open(&dir.path().join("reelvault.db")).await.unwrap();
-        backup_if_due(&pool, &backups, day(0)).await.unwrap().unwrap();
+        backup_if_due(&pool, &backups, day(0))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(names(&backups), ["reelvault-20260101T080000Z.db"]);
     }
 
@@ -189,16 +248,25 @@ mod tests {
         let (path, backups) = (dir.path().join("reelvault.db"), dir.path().join("backups"));
         let pool = db::open(&path).await.unwrap();
         add_movie(&pool, "Oldest").await;
-        backup_if_due(&pool, &backups, day(0)).await.unwrap().unwrap();
+        backup_if_due(&pool, &backups, day(0))
+            .await
+            .unwrap()
+            .unwrap();
         add_movie(&pool, "Old").await;
-        backup_if_due(&pool, &backups, day(1)).await.unwrap().unwrap();
+        backup_if_due(&pool, &backups, day(1))
+            .await
+            .unwrap()
+            .unwrap();
         add_movie(&pool, "New").await;
         pool.close().await;
         (dir, path, backups)
     }
 
     fn quarantined(dir: &Path) -> Vec<String> {
-        names(dir).into_iter().filter(|n| n.starts_with("reelvault.db.corrupt-")).collect()
+        names(dir)
+            .into_iter()
+            .filter(|n| n.starts_with("reelvault.db.corrupt-"))
+            .collect()
     }
 
     fn damage(path: &Path, from: usize) {
@@ -228,7 +296,12 @@ mod tests {
     #[tokio::test]
     async fn first_launch_is_normal() {
         let dir = tempfile::tempdir().unwrap();
-        let (_, startup) = open_or_recover(&dir.path().join("reelvault.db"), &dir.path().join("backups")).await.unwrap();
+        let (_, startup) = open_or_recover(
+            &dir.path().join("reelvault.db"),
+            &dir.path().join("backups"),
+        )
+        .await
+        .unwrap();
         assert_eq!(startup, Startup::Normal);
     }
 

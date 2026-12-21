@@ -15,7 +15,10 @@ struct DatabaseStatus(Result<Startup, String>);
 
 #[tauri::command]
 fn database_status(status: State<DatabaseStatus>) -> AppResult<Startup> {
-    status.0.clone().map_err(|message| AppError::Known { code: "DATABASE_UNAVAILABLE", message })
+    status.0.clone().map_err(|message| AppError::Known {
+        code: "DATABASE_UNAVAILABLE",
+        message,
+    })
 }
 
 async fn start_database(dir: &Path) -> AppResult<(SqlitePool, Startup)> {
@@ -36,10 +39,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![database_status])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
-            let status = tauri::async_runtime::block_on(start_database(&dir)).map(|(pool, startup)| {
-                app.manage(pool);
-                startup
-            });
+            let status =
+                tauri::async_runtime::block_on(start_database(&dir)).map(|(pool, startup)| {
+                    app.manage(pool);
+                    startup
+                });
             app.manage(DatabaseStatus(status.map_err(|error| error.to_string())));
             Ok(())
         })

@@ -25,7 +25,11 @@ pub async fn open(path: &Path) -> AppResult<SqlitePool> {
 #[cfg(test)]
 pub async fn test_pool() -> SqlitePool {
     // One connection: every in-memory connection is its own database.
-    let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
     sqlx::migrate!().run(&pool).await.unwrap();
     pool
 }
@@ -37,7 +41,12 @@ mod tests {
     const FOLDER: &str = "INSERT INTO library_folder (id, name, volume_id, rel_path, last_known_path) VALUES ('f', 'Movies', '1A2B3C4D', 'Movies', 'E:\\Movies')";
     const MOVIE: &str = "INSERT INTO movie (id, title, created_at, updated_at) VALUES ('m', 'Dune', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')";
 
-    async fn add_file(pool: &SqlitePool, id: &str, movie: &str, rel_path: &str) -> sqlx::Result<()> {
+    async fn add_file(
+        pool: &SqlitePool,
+        id: &str,
+        movie: &str,
+        rel_path: &str,
+    ) -> sqlx::Result<()> {
         sqlx::query("INSERT INTO media_file (id, movie_id, library_folder_id, rel_path, file_name, file_size, modified_at) VALUES (?, ?, 'f', ?, 'Dune.mkv', 1, '2026-01-01T00:00:00Z')")
             .bind(id)
             .bind(movie)
@@ -56,7 +65,10 @@ mod tests {
         pool.close().await;
 
         let pool = open(&path).await.unwrap();
-        let title: String = sqlx::query_scalar("SELECT title FROM movie").fetch_one(&pool).await.unwrap();
+        let title: String = sqlx::query_scalar("SELECT title FROM movie")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(title, "Dune");
     }
 
@@ -64,8 +76,15 @@ mod tests {
     async fn foreign_key_is_enforced() {
         let pool = test_pool().await;
         sqlx::query(FOLDER).execute(&pool).await.unwrap();
-        let error = add_file(&pool, "a", "no-such-movie", "Dune.mkv").await.unwrap_err();
-        assert!(error.as_database_error().unwrap().is_foreign_key_violation());
+        let error = add_file(&pool, "a", "no-such-movie", "Dune.mkv")
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .as_database_error()
+                .unwrap()
+                .is_foreign_key_violation()
+        );
     }
 
     #[tokio::test]
@@ -75,7 +94,9 @@ mod tests {
         sqlx::query(MOVIE).execute(&pool).await.unwrap();
         add_file(&pool, "a", "m", "SciFi\\Dune.mkv").await.unwrap();
         // Windows paths ignore case.
-        let error = add_file(&pool, "b", "m", "scifi\\DUNE.mkv").await.unwrap_err();
+        let error = add_file(&pool, "b", "m", "scifi\\DUNE.mkv")
+            .await
+            .unwrap_err();
         assert!(error.as_database_error().unwrap().is_unique_violation());
     }
 
@@ -86,11 +107,12 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        let id: String = sqlx::query_scalar("SELECT movie_id FROM movie_fts WHERE movie_fts MATCH ?")
-            .bind("\"amel\"* \"jeunet\"")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let id: String =
+            sqlx::query_scalar("SELECT movie_id FROM movie_fts WHERE movie_fts MATCH ?")
+                .bind("\"amel\"* \"jeunet\"")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(id, "m");
     }
 }
