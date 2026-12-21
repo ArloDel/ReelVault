@@ -320,6 +320,45 @@ type Inspected = (
     Option<AppResult<ProbeInfo>>,
 );
 
+/// The app's scanner. One scan at a time.
+pub struct Scanner {
+    pub ctx: ScanContext,
+    running: Arc<AtomicBool>,
+}
+
+/// Held while a scan runs. Dropping it frees the scanner.
+pub struct Running {
+    running: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Scanner {
+    pub fn new(ctx: ScanContext) -> Self {
+        Self {
+            ctx,
+            running: Arc::default(),
+        }
+    }
+
+    pub fn begin(&self) -> AppResult<Running> {
+        if self.running.swap(true, Ordering::AcqRel) {
+            return Err(known("SCAN_RUNNING", "A scan is already running".into()));
+        }
+        self.ctx.cancel.store(false, Ordering::Relaxed);
+        Ok(Running {
+            running: self.running.clone(),
+            cancel: self.ctx.cancel.clone(),
+        })
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.cancel.store(false, Ordering::Relaxed);
+        self.running.store(false, Ordering::Release);
+    }
+}
+
 /// Scans one folder, or every enabled folder. Returns each folder's result.
 pub async fn scan_library(
     ctx: &ScanContext,
@@ -1565,5 +1604,30 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.code(), "MEDIA_UNKNOWN");
+    }
+
+    #[tokio::test]
+    async fn one_scan_at_a_time() {
+        let lib = library().await;
+        let scanner = Scanner::new(lib.ctx.clone());
+        let first = scanner.begin().unwrap();
+        assert_eq!(scanner.begin().err().unwrap().code(), "SCAN_RUNNING");
+        drop(first);
+        assert!(scanner.begin().is_ok());
+    }
+
+    #[tokio::test]
+    async fn stop_asked_before_a_scan_does_not_stop_it() {
+        let lib = library().await;
+        let scanner = Scanner::new(lib.ctx.clone());
+        lib.ctx.cancel.store(true, Ordering::Relaxed);
+        let running = scanner.begin().unwrap();
+        assert!(!lib.ctx.cancel.load(Ordering::Relaxed));
+        lib.ctx.cancel.store(true, Ordering::Relaxed);
+        drop(running);
+        assert!(
+            !lib.ctx.cancel.load(Ordering::Relaxed),
+            "the next scan starts clean"
+        );
     }
 }
