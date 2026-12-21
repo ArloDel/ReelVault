@@ -1,6 +1,7 @@
 pub mod backup;
 pub mod db;
 pub mod error;
+pub mod volume;
 
 use std::path::Path;
 

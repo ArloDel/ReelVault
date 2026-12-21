@@ -2512,6 +2512,7 @@ dependencies = [
  "tauri-plugin-libmpv",
  "tempfile",
  "tokio",
+ "windows",
 ]
 
 [[package]]
