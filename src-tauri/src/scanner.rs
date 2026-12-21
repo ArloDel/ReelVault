@@ -74,6 +74,17 @@ pub struct ScanSummary {
     pub errors: Vec<ScanFileError>,
 }
 
+impl ScanSummary {
+    fn add(&mut self, other: ScanSummary) {
+        self.added += other.added;
+        self.updated += other.updated;
+        self.unchanged += other.unchanged;
+        self.moved += other.moved;
+        self.missing += other.missing;
+        self.errors.extend(other.errors);
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanFileError {
@@ -357,6 +368,43 @@ impl Drop for Running {
         self.cancel.store(false, Ordering::Relaxed);
         self.running.store(false, Ordering::Release);
     }
+}
+
+/// A folder that could not be scanned. `folder_id` is empty when the library itself failed.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderError {
+    pub folder_id: Option<String>,
+    pub code: String,
+    pub message: String,
+}
+
+/// Scans each target (a folder, or `None` for all) and adds up the results.
+pub async fn run(
+    ctx: &ScanContext,
+    targets: Vec<Option<String>>,
+) -> (ScanSummary, Vec<FolderError>) {
+    let mut total = ScanSummary::default();
+    let mut errors = Vec::new();
+    let failed = |folder_id: Option<String>, error: AppError| FolderError {
+        folder_id,
+        code: error.code().to_owned(),
+        message: error.to_string(),
+    };
+    for target in targets {
+        match scan_library(ctx, target.as_deref()).await {
+            Ok(results) => {
+                for (folder_id, result) in results {
+                    match result {
+                        Ok(summary) => total.add(summary),
+                        Err(error) => errors.push(failed(Some(folder_id), error)),
+                    }
+                }
+            }
+            Err(error) => errors.push(failed(None, error)),
+        }
+    }
+    (total, errors)
 }
 
 /// Scans one folder, or every enabled folder. Returns each folder's result.
@@ -1629,5 +1677,46 @@ mod tests {
             !lib.ctx.cancel.load(Ordering::Relaxed),
             "the next scan starts clean"
         );
+    }
+
+    #[tokio::test]
+    async fn run_adds_up_results_and_lists_failed_folders() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("Alien (1979).mkv"), "alien").unwrap();
+        let other_id = add_folder(
+            &lib.ctx.pool,
+            &WindowsVolumes,
+            &local_dir(other.path()).unwrap(),
+        )
+        .await
+        .unwrap();
+        std::fs::write(other.path().join("Heat (1995).mkv"), "heat").unwrap();
+        let third = tempfile::tempdir().unwrap();
+        let gone_id = add_folder(
+            &lib.ctx.pool,
+            &WindowsVolumes,
+            &local_dir(third.path()).unwrap(),
+        )
+        .await
+        .unwrap();
+        drop(third);
+
+        let (summary, errors) = run(&lib.ctx, vec![None, Some("nope".into())]).await;
+
+        assert_eq!(summary.added, 3);
+        let codes: Vec<_> = errors
+            .iter()
+            .map(|e| (e.folder_id.clone(), e.code.as_str()))
+            .collect();
+        assert_eq!(
+            codes,
+            [
+                (Some(gone_id), "FOLDER_MISSING"),
+                (Some("nope".into()), "LIBRARY_FOLDER_UNKNOWN")
+            ]
+        );
+        assert_ne!(other_id, lib.folder_id);
     }
 }
