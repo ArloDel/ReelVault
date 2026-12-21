@@ -200,6 +200,8 @@ src/
   - `unchanged_file_is_not_probed_again`
   - `same_title_and_year_share_one_movie`, `same_title_without_year_stays_separate`
   - `moved_file_keeps_id_and_progress`
+  - `file_from_removed_folder_keeps_id_and_progress`: folder disembunyikan, lalu subfoldernya ditambah. Baris di folder tersembunyi dihitung "hilang" untuk aturan file pindah
+  - `disabled_folder_is_not_scanned`
   - `deleted_file_becomes_missing_and_movie_stays`
   - `drive_removed_mid_scan_marks_offline_not_missing`
   - `unreadable_subfolder_leaves_status_unchanged`
