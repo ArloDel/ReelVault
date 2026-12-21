@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use chrono::{SecondsFormat, Utc};
 use serde::Serialize;
 use sqlx::SqlitePool;
 
@@ -67,6 +68,19 @@ pub async fn add_folder(
         }
     }
 
+    let same = |other: &str| other.to_lowercase() == rel_path.to_lowercase();
+    if let Some((id, ..)) = known.iter().find(|(_, other, _)| same(other)) {
+        sqlx::query(
+            "UPDATE library_folder SET removed_at = NULL, is_enabled = 1, last_known_path = ? WHERE id = ?",
+        )
+        .bind(full_path)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        return Ok(id.clone());
+    }
+
     let id = uuid::Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO library_folder (id, name, volume_id, rel_path, last_known_path) VALUES (?, ?, ?, ?, ?)",
@@ -122,6 +136,17 @@ pub async fn list_folders(
         });
     }
     Ok(folders)
+}
+
+/// Hides a folder. Its films and watch progress stay in the database.
+pub async fn remove_folder(pool: &SqlitePool, id: &str) -> AppResult<()> {
+    let result =
+        sqlx::query("UPDATE library_folder SET removed_at = ? WHERE id = ? AND removed_at IS NULL")
+            .bind(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true))
+            .bind(id)
+            .execute(pool)
+            .await?;
+    found(result.rows_affected())
 }
 
 /// A disabled folder stays listed but is not scanned.
@@ -276,6 +301,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn remove_keeps_media_and_progress() {
+        let pool = test_pool().await;
+        let id = add(&pool, "E:\\Movies").await.unwrap();
+        for sql in [
+            "INSERT INTO movie (id, title, created_at, updated_at) VALUES ('m', 'Dune', '', '')",
+            "INSERT INTO media_file (id, movie_id, library_folder_id, rel_path, file_name, file_size, modified_at)
+             SELECT 'f', 'm', id, 'Dune.mkv', 'Dune.mkv', 1, '' FROM library_folder",
+            "INSERT INTO watch_progress (media_file_id, position_sec, last_watched_at) VALUES ('f', 90, '')",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+
+        remove_folder(&pool, &id).await.unwrap();
+
+        assert!(list_folders(&pool, &drives()).await.unwrap().is_empty());
+        let position: i64 = sqlx::query_scalar(
+            "SELECT position_sec FROM watch_progress JOIN media_file ON media_file.id = media_file_id WHERE movie_id = 'm'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(position, 90);
+    }
+
+    #[tokio::test]
+    async fn adding_removed_folder_again_restores_it() {
+        let pool = test_pool().await;
+        let id = add(&pool, "E:\\Movies").await.unwrap();
+        set_enabled(&pool, &id, false).await.unwrap();
+        remove_folder(&pool, &id).await.unwrap();
+
+        assert_eq!(add(&pool, "E:\\movies").await.unwrap(), id);
+
+        let folders = list_folders(&pool, &drives()).await.unwrap();
+        assert_eq!(folders.len(), 1);
+        assert!(folders[0].is_enabled);
+    }
+
+    #[tokio::test]
+    async fn removed_folder_does_not_block_its_subfolder() {
+        let pool = test_pool().await;
+        let id = add(&pool, "E:\\Movies").await.unwrap();
+        remove_folder(&pool, &id).await.unwrap();
+        add(&pool, "E:\\Movies\\SciFi").await.unwrap();
+        // Bringing the big one back would now list SciFi twice.
+        let error = add(&pool, "E:\\Movies").await.unwrap_err();
+        assert_eq!(error.code(), "FOLDER_CONTAINS_LIBRARY_FOLDER");
+    }
+
+    #[tokio::test]
     async fn folder_can_be_disabled_and_enabled() {
         let pool = test_pool().await;
         let id = add(&pool, "E:\\Movies").await.unwrap();
@@ -284,6 +359,23 @@ mod tests {
             assert_eq!(
                 list_folders(&pool, &drives()).await.unwrap()[0].is_enabled,
                 enabled
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_or_removed_folder_is_reported() {
+        let pool = test_pool().await;
+        let id = add(&pool, "E:\\Movies").await.unwrap();
+        remove_folder(&pool, &id).await.unwrap();
+        for id in [id.as_str(), "no-such-id"] {
+            assert_eq!(
+                remove_folder(&pool, id).await.unwrap_err().code(),
+                "LIBRARY_FOLDER_UNKNOWN"
+            );
+            assert_eq!(
+                set_enabled(&pool, id, true).await.unwrap_err().code(),
+                "LIBRARY_FOLDER_UNKNOWN"
             );
         }
     }
