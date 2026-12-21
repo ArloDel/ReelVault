@@ -1,0 +1,251 @@
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use sqlx::SqlitePool;
+
+use crate::{
+    error::{AppError, AppResult},
+    volume::{Volumes, resolve},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FolderStatus {
+    Available,
+    /// The drive is away.
+    Offline,
+    /// The drive is here, the folder is not.
+    Missing,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryFolder {
+    pub id: String,
+    pub name: String,
+    /// Current path, or the last known one while the drive is away.
+    pub path: String,
+    pub status: FolderStatus,
+    pub is_enabled: bool,
+    pub last_scanned_at: Option<String>,
+}
+
+/// Adds a folder, or brings back one that was removed. Returns its id.
+pub async fn add_folder(
+    pool: &SqlitePool,
+    volumes: &dyn Volumes,
+    path: &Path,
+) -> AppResult<String> {
+    let volume_id = volumes.id_of(path)?;
+    let rel_path = path_from_root(path)?;
+    let full_path = text(path)?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(full_path);
+
+    let mut tx = pool.begin().await?;
+    let known: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT id, rel_path, removed_at IS NOT NULL FROM library_folder WHERE volume_id = ?",
+    )
+    .bind(&volume_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (_, other, _) in known.iter().filter(|(_, _, removed)| !removed) {
+        if is_within(&rel_path, other) {
+            return Err(AppError::Known {
+                code: "FOLDER_ALREADY_COVERED",
+                message: format!("{full_path} is already in the library"),
+            });
+        }
+        // Accepting it would list every film in the smaller folder twice.
+        if is_within(other, &rel_path) {
+            return Err(AppError::Known {
+                code: "FOLDER_CONTAINS_LIBRARY_FOLDER",
+                message: format!("{full_path} contains a folder that is already in the library"),
+            });
+        }
+    }
+
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO library_folder (id, name, volume_id, rel_path, last_known_path) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(name)
+    .bind(&volume_id)
+    .bind(&rel_path)
+    .bind(full_path)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+pub async fn list_folders(
+    pool: &SqlitePool,
+    volumes: &dyn Volumes,
+) -> AppResult<Vec<LibraryFolder>> {
+    let rows: Vec<FolderRow> = sqlx::query_as(
+        "SELECT id, name, volume_id, rel_path, last_known_path, last_scanned_at, is_enabled
+         FROM library_folder WHERE removed_at IS NULL ORDER BY name COLLATE NOCASE, last_known_path",
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let mut folders = Vec::with_capacity(rows.len());
+    for row in rows {
+        let current = resolve(volumes, &row.volume_id, &row.rel_path);
+        let status = match &current {
+            None => FolderStatus::Offline,
+            Some(path) if path.is_dir() => FolderStatus::Available,
+            Some(_) => FolderStatus::Missing,
+        };
+        let path = match current {
+            Some(path) => text(&path)?.to_owned(),
+            None => row.last_known_path.clone(),
+        };
+        if path != row.last_known_path {
+            sqlx::query("UPDATE library_folder SET last_known_path = ? WHERE id = ?")
+                .bind(&path)
+                .bind(&row.id)
+                .execute(pool)
+                .await?;
+        }
+        folders.push(LibraryFolder {
+            id: row.id,
+            name: row.name,
+            path,
+            status,
+            is_enabled: row.is_enabled,
+            last_scanned_at: row.last_scanned_at,
+        });
+    }
+    Ok(folders)
+}
+
+#[derive(sqlx::FromRow)]
+struct FolderRow {
+    id: String,
+    name: String,
+    volume_id: String,
+    rel_path: String,
+    last_known_path: String,
+    last_scanned_at: Option<String>,
+    is_enabled: bool,
+}
+
+/// `E:\Films\Movies` -> `Films\Movies`
+fn path_from_root(path: &Path) -> AppResult<String> {
+    let rest: PathBuf = path.components().skip(2).collect();
+    Ok(text(&rest)?.to_owned())
+}
+
+fn text(path: &Path) -> AppResult<&str> {
+    path.to_str()
+        .ok_or_else(|| AppError::Internal(format!("Path is not valid Unicode: {}", path.display())))
+}
+
+/// True when `path` is `parent` or lies under it. Ignores case, as Windows does.
+fn is_within(path: &str, parent: &str) -> bool {
+    Path::new(&path.to_lowercase()).starts_with(parent.to_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        db::test_pool,
+        volume::{FakeVolumes, WindowsVolumes, local_dir},
+    };
+
+    fn drives() -> FakeVolumes {
+        FakeVolumes(vec![("AAAA0001", "E:\\"), ("BBBB0002", "F:\\")])
+    }
+
+    async fn add(pool: &SqlitePool, path: &str) -> AppResult<String> {
+        add_folder(pool, &drives(), Path::new(path)).await
+    }
+
+    async fn paths(pool: &SqlitePool, volumes: &dyn Volumes) -> Vec<String> {
+        let folders = list_folders(pool, volumes).await.unwrap();
+        folders.into_iter().map(|f| f.path).collect()
+    }
+
+    #[tokio::test]
+    async fn added_folder_is_listed() {
+        let pool = test_pool().await;
+        let id = add(&pool, "E:\\Films\\Movies").await.unwrap();
+        let folders = list_folders(&pool, &drives()).await.unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].id, id);
+        assert_eq!(folders[0].name, "Movies");
+        assert_eq!(folders[0].path, "E:\\Films\\Movies");
+        assert!(folders[0].is_enabled);
+    }
+
+    #[tokio::test]
+    async fn whole_drive_can_be_added() {
+        let pool = test_pool().await;
+        add(&pool, "E:\\").await.unwrap();
+        let folders = list_folders(&pool, &drives()).await.unwrap();
+        assert_eq!(
+            (folders[0].name.as_str(), folders[0].path.as_str()),
+            ("E:\\", "E:\\")
+        );
+    }
+
+    #[tokio::test]
+    async fn rejects_duplicate_and_nested_folder() {
+        let pool = test_pool().await;
+        add(&pool, "E:\\Movies").await.unwrap();
+        for path in ["E:\\Movies", "E:\\MOVIES", "E:\\Movies\\SciFi"] {
+            let error = add(&pool, path).await.unwrap_err();
+            assert_eq!(error.code(), "FOLDER_ALREADY_COVERED", "{path}");
+        }
+        // Neither a longer name nor the same path on another drive is nested.
+        add(&pool, "E:\\Movies 2").await.unwrap();
+        add(&pool, "F:\\Movies").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn rejects_parent_of_a_library_folder() {
+        let pool = test_pool().await;
+        add(&pool, "E:\\Films\\Movies").await.unwrap();
+        for path in ["E:\\Films", "E:\\"] {
+            let error = add(&pool, path).await.unwrap_err();
+            assert_eq!(error.code(), "FOLDER_CONTAINS_LIBRARY_FOLDER", "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn listed_path_follows_the_drive_letter() {
+        let pool = test_pool().await;
+        add(&pool, "E:\\Movies").await.unwrap();
+        let moved = FakeVolumes(vec![("AAAA0001", "G:\\")]);
+        assert_eq!(paths(&pool, &moved).await, ["G:\\Movies"]);
+        // The newest letter is remembered while the drive is away.
+        assert_eq!(paths(&pool, &FakeVolumes(vec![])).await, ["G:\\Movies"]);
+    }
+
+    #[tokio::test]
+    async fn status_tells_missing_folder_from_absent_drive() {
+        let pool = test_pool().await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = local_dir(dir.path()).unwrap();
+        add_folder(&pool, &WindowsVolumes, &path).await.unwrap();
+        async fn status(pool: &SqlitePool, volumes: &dyn Volumes) -> FolderStatus {
+            list_folders(pool, volumes).await.unwrap()[0].status
+        }
+        assert_eq!(
+            status(&pool, &WindowsVolumes).await,
+            FolderStatus::Available
+        );
+        assert_eq!(
+            status(&pool, &FakeVolumes(vec![])).await,
+            FolderStatus::Offline
+        );
+        dir.close().unwrap();
+        assert_eq!(status(&pool, &WindowsVolumes).await, FolderStatus::Missing);
+    }
+}
