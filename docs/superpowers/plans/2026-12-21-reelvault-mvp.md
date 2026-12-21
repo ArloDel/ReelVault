@@ -194,7 +194,7 @@ src/
 - Consumes: `resolve`, `parse_name`, `normalize_title`, `probe`.
 - Produces: `struct ScanSummary { added, updated, unchanged, moved, missing, errors: Vec<ScanFileError> }`; `async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSummary>`; `async fn refresh_availability(ctx: &ScanContext) -> AppResult<Vec<String>>` (ID folder yang kembali online); `ScanContext.paused: Arc<AtomicBool>`; `async fn reindex_movie(conn: &mut SqliteConnection, movie_id: &str) -> AppResult<()>`; command `scan_library(folderId?)`, `cancel_scan()`, `refresh_availability()`, `relink_media(mediaId, path)`; event `scan_started`, `scan_progress {folderId, done, total, currentFile}`, `scan_completed {summary}`, `scan_error`.
 
-- [ ] Tes gagal (folder sementara, probe palsu):
+- [x] Tes gagal (folder sementara, probe palsu):
   - `finds_videos_in_subfolders_and_ignores_other_files`
   - `skips_excluded_folders`
   - `rescan_creates_no_duplicates`: scan dua kali, jumlah `movie` dan `media_file` tetap
@@ -210,10 +210,10 @@ src/
   - `interrupted_scan_resumes`: scan dibatalkan, ulang, hasil lengkap
   - `source_files_are_untouched`: isi dan tanggal ubah sama sebelum dan sesudah
   - `relink_outside_library_is_rejected`: kode `NOT_IN_LIBRARY`
-- [ ] Lokasi FFprobe saat jalan: `ffprobe.exe` di folder yang sama dengan `reelvault.exe` (`externalBin`).
-- [ ] Buat `scanner.rs`. Baca folder dengan `walkdir` di `spawn_blocking`, simpan tiap 50 file per transaksi, probe 2 sekaligus. Satu scan pada satu waktu. Event progres paling banyak 5 kali per detik.
-- [ ] Panggil `refresh_availability` saat start dan saat jendela aktif lagi.
-- [ ] Tes lulus. Commit `feat: media scanner`.
+- [x] Lokasi FFprobe saat jalan: `ffprobe.exe` di folder yang sama dengan `reelvault.exe` (`externalBin`).
+- [x] Buat `scanner.rs`. Baca folder dengan `walkdir` di `spawn_blocking`, simpan tiap 50 file per transaksi, probe 2 sekaligus. Satu scan pada satu waktu. Event progres paling banyak 5 kali per detik.
+- [x] Panggil `refresh_availability` saat start dan saat jendela aktif lagi.
+- [x] Tes lulus. Commit `feat: media scanner`.
 
 ### Task 7: Layar onboarding dan kelola library
 
