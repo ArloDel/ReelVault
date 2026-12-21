@@ -19,6 +19,14 @@ pub enum FolderStatus {
     Missing,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcludedFolder {
+    pub id: String,
+    /// Relative to the library folder.
+    pub rel_path: String,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryFolder {
@@ -29,6 +37,7 @@ pub struct LibraryFolder {
     pub status: FolderStatus,
     pub is_enabled: bool,
     pub last_scanned_at: Option<String>,
+    pub excluded: Vec<ExcludedFolder>,
 }
 
 /// Adds a folder, or brings back one that was removed. Returns its id.
@@ -126,6 +135,12 @@ pub async fn list_folders(
                 .execute(pool)
                 .await?;
         }
+        let excluded = sqlx::query_as(
+            "SELECT id, rel_path FROM excluded_folder WHERE library_folder_id = ? ORDER BY rel_path",
+        )
+        .bind(&row.id)
+        .fetch_all(pool)
+        .await?;
         folders.push(LibraryFolder {
             id: row.id,
             name: row.name,
@@ -133,6 +148,7 @@ pub async fn list_folders(
             status,
             is_enabled: row.is_enabled,
             last_scanned_at: row.last_scanned_at,
+            excluded,
         });
     }
     Ok(folders)
@@ -158,6 +174,55 @@ pub async fn set_enabled(pool: &SqlitePool, id: &str, enabled: bool) -> AppResul
             .execute(pool)
             .await?;
     found(result.rows_affected())
+}
+
+/// Leaves a subfolder out of scans. `path` is absolute. Excluding it twice is fine.
+pub async fn exclude_folder(
+    pool: &SqlitePool,
+    volumes: &dyn Volumes,
+    folder_id: &str,
+    path: &Path,
+) -> AppResult<ExcludedFolder> {
+    let (volume_id, folder_path): (String, String) = sqlx::query_as(
+        "SELECT volume_id, rel_path FROM library_folder WHERE id = ? AND removed_at IS NULL",
+    )
+    .bind(folder_id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(unknown_folder)?;
+
+    let rel_path = path_from_root(path)?;
+    let depth = Path::new(&folder_path).components().count();
+    let below: PathBuf = Path::new(&rel_path).components().skip(depth).collect();
+    if volumes.id_of(path)? != volume_id
+        || !is_within(&rel_path, &folder_path)
+        || below.as_os_str().is_empty()
+    {
+        return Err(AppError::Known {
+            code: "NOT_INSIDE_LIBRARY_FOLDER",
+            message: format!("{} is not inside this library folder", path.display()),
+        });
+    }
+
+    // The no-op update makes RETURNING give back the entry that is already there.
+    Ok(sqlx::query_as(
+        "INSERT INTO excluded_folder (id, library_folder_id, rel_path) VALUES (?, ?, ?)
+         ON CONFLICT (library_folder_id, rel_path) DO UPDATE SET rel_path = excluded.rel_path
+         RETURNING id, rel_path",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(folder_id)
+    .bind(text(&below)?)
+    .fetch_one(pool)
+    .await?)
+}
+
+pub async fn remove_exclusion(pool: &SqlitePool, id: &str) -> AppResult<()> {
+    sqlx::query("DELETE FROM excluded_folder WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 fn found(rows: u64) -> AppResult<()> {
@@ -378,5 +443,57 @@ mod tests {
                 "LIBRARY_FOLDER_UNKNOWN"
             );
         }
+    }
+
+    async fn exclude(pool: &SqlitePool, id: &str, path: &str) -> AppResult<ExcludedFolder> {
+        exclude_folder(pool, &drives(), id, Path::new(path)).await
+    }
+
+    #[tokio::test]
+    async fn excluded_folder_is_listed_until_removed() {
+        let pool = test_pool().await;
+        let id = add(&pool, "E:\\Movies").await.unwrap();
+        add(&pool, "F:\\Other").await.unwrap();
+        // Typed in another case: the library folder part still has to match.
+        let extras = exclude(&pool, &id, "E:\\MOVIES\\Dune\\Extras")
+            .await
+            .unwrap();
+        assert_eq!(extras.rel_path, "Dune\\Extras");
+
+        let folders = list_folders(&pool, &drives()).await.unwrap();
+        assert_eq!(folders[0].excluded, [extras]);
+        assert!(folders[1].excluded.is_empty());
+
+        remove_exclusion(&pool, &folders[0].excluded[0].id)
+            .await
+            .unwrap();
+        assert!(
+            list_folders(&pool, &drives()).await.unwrap()[0]
+                .excluded
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn excluding_twice_keeps_one_entry() {
+        let pool = test_pool().await;
+        let id = add(&pool, "E:\\Movies").await.unwrap();
+        let first = exclude(&pool, &id, "E:\\Movies\\Extras").await.unwrap();
+        let second = exclude(&pool, &id, "E:\\Movies\\extras").await.unwrap();
+        assert_eq!(first.id, second.id);
+    }
+
+    #[tokio::test]
+    async fn only_a_subfolder_can_be_excluded() {
+        let pool = test_pool().await;
+        let id = add(&pool, "E:\\Movies").await.unwrap();
+        for path in ["E:\\Movies", "E:\\Music", "F:\\Movies\\Extras"] {
+            let error = exclude(&pool, &id, path).await.unwrap_err();
+            assert_eq!(error.code(), "NOT_INSIDE_LIBRARY_FOLDER", "{path}");
+        }
+        let error = exclude(&pool, "no-such-id", "E:\\Movies\\Extras")
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "LIBRARY_FOLDER_UNKNOWN");
     }
 }
