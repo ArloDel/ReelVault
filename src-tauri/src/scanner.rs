@@ -24,7 +24,7 @@ use crate::{
     error::{AppError, AppResult},
     ffprobe::ProbeInfo,
     filename::{ParsedName, normalize_title, parse_name},
-    library::is_within,
+    library::{is_within, path_from_root, text},
     volume::{Volumes, resolve},
 };
 
@@ -379,6 +379,90 @@ pub async fn refresh_availability(ctx: &ScanContext) -> AppResult<Vec<String>> {
     Ok(back)
 }
 
+/// Points a known file at another place, chosen by the user. `path` is a real local path.
+pub async fn relink_media(ctx: &ScanContext, media_id: &str, path: &Path) -> AppResult<()> {
+    if !is_video(path) {
+        return Err(known(
+            "NOT_A_VIDEO",
+            format!("{} is not a video file", path.display()),
+        ));
+    }
+    let exists: Option<String> = sqlx::query_scalar("SELECT id FROM media_file WHERE id = ?")
+        .bind(media_id)
+        .fetch_optional(&ctx.pool)
+        .await?;
+    if exists.is_none() {
+        return Err(known(
+            "MEDIA_UNKNOWN",
+            "This file is not in the library".into(),
+        ));
+    }
+
+    let volume_id = ctx.volumes.id_of(path)?;
+    let from_root = path_from_root(path)?;
+    let folders: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, rel_path FROM library_folder WHERE volume_id = ? AND removed_at IS NULL AND is_enabled = 1",
+    )
+    .bind(&volume_id)
+    .fetch_all(&ctx.pool)
+    .await?;
+    let (folder_id, folder_path) = folders
+        .into_iter()
+        .find(|(_, folder)| is_within(&from_root, folder))
+        .ok_or_else(|| {
+            known(
+                "NOT_IN_LIBRARY",
+                format!("{} is not inside a library folder", path.display()),
+            )
+        })?;
+    let depth = Path::new(&folder_path).components().count();
+    let rel_path: PathBuf = Path::new(&from_root).components().skip(depth).collect();
+
+    let meta = std::fs::metadata(path)?;
+    let found = Found {
+        rel_path: text(&rel_path)?.to_owned(),
+        file_name: text(Path::new(path.file_name().unwrap_or_default()))?.to_owned(),
+        size: meta.len() as i64,
+        modified_at: meta.modified().map(time_text)?,
+    };
+    let taken: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM media_file WHERE library_folder_id = ? AND rel_path = ? AND id <> ?",
+    )
+    .bind(&folder_id)
+    .bind(&found.rel_path)
+    .bind(media_id)
+    .fetch_optional(&ctx.pool)
+    .await?;
+    if taken.is_some() {
+        return Err(known(
+            "MEDIA_PATH_TAKEN",
+            format!("{} is already in the library", path.display()),
+        ));
+    }
+
+    let fingerprint = {
+        let path = path.to_owned();
+        tokio::task::spawn_blocking(move || fingerprint(&path))
+            .await
+            .map_err(|error| AppError::Internal(error.to_string()))??
+    };
+    let probe = (ctx.probe)(path.to_owned()).await;
+    let probe_error = probe.as_ref().err().map(ToString::to_string);
+    let mut tx = ctx.pool.begin().await?;
+    move_file(&mut tx, media_id, &folder_id, &found).await?;
+    update_file(
+        &mut tx,
+        media_id,
+        &found,
+        &fingerprint,
+        probe.as_ref().ok(),
+        probe_error.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Fingerprint of one file, then the row it moved from, or else its probe. Waits while a film plays.
 async fn inspect(ctx: &ScanContext, root: &Path, id: Option<String>, found: Found) -> Inspected {
     while ctx.paused.load(Ordering::Relaxed) && !ctx.cancel.load(Ordering::Relaxed) {
@@ -720,7 +804,7 @@ mod tests {
         db::test_pool,
         error::AppError,
         library::{add_folder, exclude_folder, remove_folder, set_enabled},
-        volume::{WindowsVolumes, local_dir},
+        volume::{WindowsVolumes, local_dir, local_file},
     };
 
     struct Library {
@@ -1401,5 +1485,85 @@ mod tests {
             refresh_availability(&lib.ctx).await.unwrap().is_empty(),
             "nothing left to bring back"
         );
+    }
+
+    async fn media_id(lib: &Library) -> String {
+        sqlx::query_scalar("SELECT id FROM media_file")
+            .fetch_one(&lib.ctx.pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn relink_brings_back_a_missing_file() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.scan().await;
+        add_progress(&lib, "Dune (2021).mkv", 600).await;
+        std::fs::remove_file(lib.dir.path().join("Dune (2021).mkv")).unwrap();
+        lib.scan().await;
+        // Not the same bytes, so only the user can say it is the same film.
+        lib.write("Re-encoded\\Dune.mkv");
+        let new_path = local_file(&lib.dir.path().join("Re-encoded\\Dune.mkv")).unwrap();
+
+        relink_media(&lib.ctx, &media_id(&lib).await, &new_path)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            lib.files().await,
+            [row("Re-encoded\\Dune.mkv", "available", "Dune")]
+        );
+        assert_eq!(
+            progress_of(&lib.ctx.pool, "Re-encoded\\Dune.mkv").await,
+            Some(600)
+        );
+        assert_eq!(lib.scan().await.added, 0, "the next scan knows the file");
+    }
+
+    #[tokio::test]
+    async fn relink_outside_library_is_rejected() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.scan().await;
+        let outside = tempfile::tempdir().unwrap();
+        let file = outside.path().join("Dune.mkv");
+        std::fs::write(&file, "dune").unwrap();
+        let error = relink_media(&lib.ctx, &media_id(&lib).await, &local_file(&file).unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "NOT_IN_LIBRARY");
+    }
+
+    #[tokio::test]
+    async fn relink_needs_a_free_video_path() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.write("Alien (1979).mkv");
+        lib.write("notes.txt");
+        lib.scan().await;
+        let dune: String =
+            sqlx::query_scalar("SELECT id FROM media_file WHERE rel_path = 'Dune (2021).mkv'")
+                .fetch_one(&lib.ctx.pool)
+                .await
+                .unwrap();
+        for (rel, code) in [
+            ("Alien (1979).mkv", "MEDIA_PATH_TAKEN"),
+            ("notes.txt", "NOT_A_VIDEO"),
+        ] {
+            let path = local_file(&lib.dir.path().join(rel)).unwrap();
+            assert_eq!(
+                relink_media(&lib.ctx, &dune, &path)
+                    .await
+                    .unwrap_err()
+                    .code(),
+                code
+            );
+        }
+        let path = local_file(&lib.dir.path().join("Dune (2021).mkv")).unwrap();
+        let error = relink_media(&lib.ctx, "no-such-id", &path)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "MEDIA_UNKNOWN");
     }
 }
