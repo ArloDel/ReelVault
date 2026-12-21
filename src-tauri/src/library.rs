@@ -6,7 +6,7 @@ use sqlx::SqlitePool;
 
 use crate::{
     error::{AppError, AppResult},
-    volume::{Volumes, resolve},
+    volume::{Volumes, WindowsVolumes, local_dir, resolve},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -267,13 +267,46 @@ fn is_within(path: &str, parent: &str) -> bool {
     Path::new(&path.to_lowercase()).starts_with(parent.to_lowercase())
 }
 
+type Pool<'a> = tauri::State<'a, SqlitePool>;
+
+#[tauri::command]
+pub async fn add_library_folder(pool: Pool<'_>, path: PathBuf) -> AppResult<String> {
+    add_folder(&pool, &WindowsVolumes, &local_dir(&path)?).await
+}
+
+#[tauri::command]
+pub async fn list_library_folders(pool: Pool<'_>) -> AppResult<Vec<LibraryFolder>> {
+    list_folders(&pool, &WindowsVolumes).await
+}
+
+#[tauri::command]
+pub async fn remove_library_folder(pool: Pool<'_>, folder_id: String) -> AppResult<()> {
+    remove_folder(&pool, &folder_id).await
+}
+
+#[tauri::command]
+pub async fn set_folder_enabled(pool: Pool<'_>, folder_id: String, enabled: bool) -> AppResult<()> {
+    set_enabled(&pool, &folder_id, enabled).await
+}
+
+#[tauri::command]
+pub async fn add_excluded_folder(
+    pool: Pool<'_>,
+    folder_id: String,
+    path: PathBuf,
+) -> AppResult<ExcludedFolder> {
+    exclude_folder(&pool, &WindowsVolumes, &folder_id, &local_dir(&path)?).await
+}
+
+#[tauri::command]
+pub async fn remove_excluded_folder(pool: Pool<'_>, id: String) -> AppResult<()> {
+    remove_exclusion(&pool, &id).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        db::test_pool,
-        volume::{FakeVolumes, WindowsVolumes, local_dir},
-    };
+    use crate::{db::test_pool, volume::FakeVolumes};
 
     fn drives() -> FakeVolumes {
         FakeVolumes(vec![("AAAA0001", "E:\\"), ("BBBB0002", "F:\\")])
