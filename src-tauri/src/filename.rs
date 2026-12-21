@@ -2,6 +2,7 @@ use std::{path::Path, sync::LazyLock};
 
 use chrono::{Datelike, Utc};
 use regex::Regex;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 /// `[Group]`, `www.site.com -`, or `SITE.TLD-` before the title.
 /// Only upper case for the last one, so `Mad.Max-Fury.Road` stays whole.
@@ -74,6 +75,17 @@ fn clean_title(raw: &str) -> String {
         raw.replace('.', " ")
     };
     spaced.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Form used to tell whether two titles are the same film. Never shown to the user.
+pub fn normalize_title(title: &str) -> String {
+    let plain: String = title
+        .nfd()
+        .filter(|c| !is_combining_mark(*c) && !matches!(c, '\'' | '’'))
+        .flat_map(char::to_lowercase)
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect();
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
@@ -171,5 +183,18 @@ mod tests {
                 Some(2001),
             ),
         ]);
+    }
+
+    #[test]
+    fn normalized_titles_ignore_case_accents_and_punctuation() {
+        for (title, expected) in [
+            ("Spider-Man:  No Way Home", "spider man no way home"),
+            ("Amélie", "amelie"),
+            ("Ocean's Eleven", "oceans eleven"),
+            ("Ocean’s Eleven", "oceans eleven"),
+            ("千と千尋の神隠し", "千と千尋の神隠し"),
+        ] {
+            assert_eq!(normalize_title(title), expected);
+        }
     }
 }

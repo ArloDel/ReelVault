@@ -2513,6 +2513,7 @@ dependencies = [
  "tauri-plugin-libmpv",
  "tempfile",
  "tokio",
+ "unicode-normalization",
  "uuid",
  "windows",
 ]
