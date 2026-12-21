@@ -320,6 +320,32 @@ type Inspected = (
     Option<AppResult<ProbeInfo>>,
 );
 
+/// Scans one folder, or every enabled folder. Returns each folder's result.
+pub async fn scan_library(
+    ctx: &ScanContext,
+    folder_id: Option<&str>,
+) -> AppResult<Vec<(String, AppResult<ScanSummary>)>> {
+    let ids: Vec<String> = match folder_id {
+        Some(id) => vec![id.to_owned()],
+        None => {
+            sqlx::query_scalar(
+                "SELECT id FROM library_folder WHERE removed_at IS NULL AND is_enabled = 1 ORDER BY name",
+            )
+            .fetch_all(&ctx.pool)
+            .await?
+        }
+    };
+    let mut results = Vec::new();
+    for id in ids {
+        if ctx.cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let result = scan_folder(ctx, &id).await;
+        results.push((id, result));
+    }
+    Ok(results)
+}
+
 /// Fingerprint of one file, then the row it moved from, or else its probe. Waits while a film plays.
 async fn inspect(ctx: &ScanContext, root: &Path, id: Option<String>, found: Found) -> Inspected {
     while ctx.paused.load(Ordering::Relaxed) && !ctx.cancel.load(Ordering::Relaxed) {
@@ -660,7 +686,7 @@ mod tests {
     use crate::{
         db::test_pool,
         error::AppError,
-        library::{add_folder, exclude_folder, remove_folder},
+        library::{add_folder, exclude_folder, remove_folder, set_enabled},
         volume::{WindowsVolumes, local_dir},
     };
 
@@ -1274,5 +1300,50 @@ mod tests {
         assert!(lib.probed.lock().unwrap().is_empty());
         lib.ctx.paused.store(false, Ordering::Relaxed);
         assert_eq!(scan.await.unwrap().unwrap().added, 1);
+    }
+
+    #[tokio::test]
+    async fn disabled_folder_is_not_scanned() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        set_enabled(&lib.ctx.pool, &lib.folder_id, false)
+            .await
+            .unwrap();
+        let error = scan_folder(&lib.ctx, &lib.folder_id).await.unwrap_err();
+        assert_eq!(error.code(), "FOLDER_DISABLED");
+        assert!(scan_library(&lib.ctx, None).await.unwrap().is_empty());
+        assert_eq!(lib.count("media_file").await, 0);
+    }
+
+    #[tokio::test]
+    async fn library_scan_covers_every_enabled_folder() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("Alien (1979).mkv"), "alien").unwrap();
+        let other_id = add_folder(
+            &lib.ctx.pool,
+            &WindowsVolumes,
+            &local_dir(other.path()).unwrap(),
+        )
+        .await
+        .unwrap();
+        let mut results = scan_library(&lib.ctx, None).await.unwrap();
+        results.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut expected = vec![lib.folder_id.clone(), other_id.clone()];
+        expected.sort();
+        assert_eq!(
+            results.iter().map(|r| r.0.clone()).collect::<Vec<_>>(),
+            expected
+        );
+        assert!(
+            results
+                .iter()
+                .all(|r| r.1.as_ref().is_ok_and(|s| s.added == 1))
+        );
+        assert_eq!(
+            scan_library(&lib.ctx, Some(&other_id)).await.unwrap().len(),
+            1
+        );
     }
 }
