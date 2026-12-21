@@ -63,7 +63,13 @@ pub fn run() {
                     Ok(startup)
                 });
             app.manage(DatabaseStatus(status.map_err(|error| error.to_string())));
+            scanner::commands::on_return(app.handle());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(true) = event {
+                scanner::commands::on_return(window.app_handle());
+            }
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

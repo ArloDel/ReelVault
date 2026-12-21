@@ -961,6 +961,28 @@ pub mod commands {
         super::refresh_availability(&scanner.ctx).await
     }
 
+    /// At start and when the window is active again: marks drives that left, and scans those
+    /// that came back.
+    pub fn on_return(app: &AppHandle) {
+        if app.try_state::<Scanner>().is_none() {
+            return;
+        }
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let scanner = app.state::<Scanner>();
+            match super::refresh_availability(&scanner.ctx).await {
+                Ok(back) if !back.is_empty() => {
+                    // ponytail: a scan already running is left alone; the next return catches up.
+                    if let Ok(running) = scanner.begin() {
+                        start(app.clone(), running, back.into_iter().map(Some).collect());
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => eprintln!("drive check failed: {error}"),
+            }
+        });
+    }
+
     #[tauri::command]
     pub async fn relink_media(
         scanner: State<'_, Scanner>,
