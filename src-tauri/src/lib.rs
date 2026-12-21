@@ -1,6 +1,8 @@
 pub mod backup;
 pub mod db;
 pub mod error;
+pub mod library;
+pub mod volume;
 
 use std::path::Path;
 
@@ -36,7 +38,15 @@ async fn start_database(dir: &Path) -> AppResult<(SqlitePool, Startup)> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_libmpv::init())
-        .invoke_handler(tauri::generate_handler![database_status])
+        .invoke_handler(tauri::generate_handler![
+            database_status,
+            library::add_library_folder,
+            library::list_library_folders,
+            library::remove_library_folder,
+            library::set_folder_enabled,
+            library::add_excluded_folder,
+            library::remove_excluded_folder,
+        ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
             let status =
