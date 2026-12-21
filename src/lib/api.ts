@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export interface AppError {
   code: string;
@@ -43,3 +44,51 @@ export const setFolderEnabled = (folderId: string, enabled: boolean) =>
 export const addExcludedFolder = (folderId: string, path: string) =>
   call<ExcludedFolder>("add_excluded_folder", { folderId, path });
 export const removeExcludedFolder = (id: string) => call<void>("remove_excluded_folder", { id });
+
+export interface ScanFileError {
+  path: string;
+  code: string;
+  message: string;
+}
+
+export interface ScanSummary {
+  added: number;
+  updated: number;
+  unchanged: number;
+  moved: number;
+  missing: number;
+  /** Files that could not be read or probed. Their films are still added. */
+  errors: ScanFileError[];
+}
+
+export interface ScanProgress {
+  folderId: string;
+  done: number;
+  total: number;
+  currentFile: string;
+}
+
+/** A folder that could not be scanned. folderId is null when the whole library failed. */
+export interface FolderError {
+  folderId: string | null;
+  code: string;
+  message: string;
+}
+
+/** Starts a scan in the background: one folder, or every enabled folder. Rejects with SCAN_RUNNING. */
+export const scanLibrary = (folderId?: string) => call<void>("scan_library", { folderId: folderId ?? null });
+export const cancelScan = () => call<void>("cancel_scan");
+/** Resolves to the folders whose drive came back. */
+export const refreshAvailability = () => call<string[]>("refresh_availability");
+/** Points a missing file at the place the user found it, keeping its history. */
+export const relinkMedia = (mediaId: string, path: string) => call<void>("relink_media", { mediaId, path });
+
+const on =
+  <T>(event: string) =>
+  (handler: (payload: T) => void): Promise<UnlistenFn> =>
+    listen<T>(event, (e) => handler(e.payload));
+
+export const onScanStarted = on<null>("scan_started");
+export const onScanProgress = on<ScanProgress>("scan_progress");
+export const onScanError = on<FolderError>("scan_error");
+export const onScanCompleted = on<{ summary: ScanSummary }>("scan_completed");
