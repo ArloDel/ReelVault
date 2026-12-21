@@ -142,16 +142,17 @@ src/
 - Consumes: `SqlitePool`, `AppResult`.
 - Produces: `trait Volumes { fn id_of(&self, path: &Path) -> AppResult<String>; fn root_of(&self, volume_id: &str) -> Option<PathBuf>; }` dengan `WindowsVolumes` dan `FakeVolumes` untuk tes; `fn resolve(v: &dyn Volumes, volume_id: &str, rel_path: &str) -> Option<PathBuf>`; `struct LibraryFolder`; command `add_library_folder(path)`, `list_library_folders()`, `remove_library_folder(folderId)`, `set_folder_enabled(folderId, enabled)`, `add_excluded_folder(folderId, path)`, `remove_excluded_folder(id)`.
 
-- [ ] Tes gagal:
+- [x] Tes gagal:
   - `resolves_after_drive_letter_changes`: simpan di `E:`, drive jadi `F:`, hasil path `F:\Movies`
   - `resolve_returns_none_when_drive_absent`
   - `rejects_duplicate_and_nested_folder`: kode `FOLDER_ALREADY_COVERED`
-  - `rejects_network_path`: `\\server\film` memberi kode `NETWORK_FOLDER_UNSUPPORTED`
+  - `rejects_parent_of_a_library_folder`: kode `FOLDER_CONTAINS_LIBRARY_FOLDER`
+  - `network_path_is_rejected`: `\\server\film` memberi kode `NETWORK_FOLDER_UNSUPPORTED`. Drive jaringan terpetakan (`Z:`) ditangani kode yang sama, belum dites di drive asli
   - `remove_keeps_media_and_progress`
   - `adding_removed_folder_again_restores_it`
-- [ ] Buat `volume.rs` dengan crate `windows` (`GetLogicalDrives`, `GetVolumeInformationW`). ID = serial volume dalam hex 8 digit.
-- [ ] Buat `library.rs`, daftarkan command, tambah fungsi di `api.ts`.
-- [ ] Tes lulus. Commit `feat: library folders`.
+- [x] Buat `volume.rs` dengan crate `windows` (`GetLogicalDrives`, `GetVolumeInformationW`). ID = serial volume dalam hex 8 digit.
+- [x] Buat `library.rs`, daftarkan command, tambah fungsi di `api.ts`.
+- [x] Tes lulus. Commit `feat: library folders`.
 
 ### Task 5: Baca nama file dan FFprobe
 
