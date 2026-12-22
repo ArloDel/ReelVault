@@ -33,7 +33,7 @@ export function scanReducer(state: ScanState, event: ScanEvent): ScanState {
       return { ...idle, running: true };
     case "progress": {
       const { done, total, currentFile } = event.progress;
-      return { ...state, done, total, currentFile };
+      return { ...state, running: true, done, total, currentFile };
     }
     case "error":
       return { ...state, folderErrors: [...state.folderErrors, event.error] };

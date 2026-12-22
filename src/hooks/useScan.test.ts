@@ -22,3 +22,8 @@ test("a new scan forgets the last one", () => {
   const last = play([{ type: "started" }, { type: "error", error }, { type: "completed", summary }]);
   expect(play([{ type: "started" }], last)).toEqual({ ...idle, running: true });
 });
+
+test("progress alone shows a scan that started before the window listened", () => {
+  const progress = { folderId: "f", done: 1, total: 4, currentFile: "Heat.mkv" };
+  expect(play([{ type: "progress", progress }])).toMatchObject({ running: true, done: 1, total: 4 });
+});
