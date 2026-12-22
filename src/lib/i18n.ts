@@ -13,6 +13,17 @@ const en = {
   "page.empty": "Nothing here yet.",
   "scan.progress": "{done} of {total}",
   "error.SCAN_RUNNING": "A scan is already running.",
+  "scan.running": "Scanning library",
+  "scan.stop": "Stop",
+  "scan.done": "Scan finished.",
+  "scan.result": "{added} new, {updated} changed, {moved} moved, {missing} missing.",
+  "scan.fileErrors": "{count} files could not be read.",
+  "scan.details": "See library",
+  "common.close": "Close",
+  "error.SCAN_CANCELLED": "The scan was stopped. What it found so far is kept.",
+  "error.DRIVE_OFFLINE": "The drive of this folder is not connected.",
+  "error.FOLDER_MISSING": "The folder is no longer on its drive.",
+  "error.FOLDER_DISABLED": "This folder is turned off.",
 };
 
 const id: typeof en = {
@@ -28,6 +39,17 @@ const id: typeof en = {
   "page.empty": "Belum ada isi.",
   "scan.progress": "{done} dari {total}",
   "error.SCAN_RUNNING": "Scan sedang berjalan.",
+  "scan.running": "Memindai library",
+  "scan.stop": "Hentikan",
+  "scan.done": "Scan selesai.",
+  "scan.result": "{added} baru, {updated} berubah, {moved} pindah, {missing} hilang.",
+  "scan.fileErrors": "{count} file tidak bisa dibaca.",
+  "scan.details": "Lihat library",
+  "common.close": "Tutup",
+  "error.SCAN_CANCELLED": "Scan dihentikan. Hasil yang sudah ada tetap disimpan.",
+  "error.DRIVE_OFFLINE": "Drive folder ini tidak tersambung.",
+  "error.FOLDER_MISSING": "Folder sudah tidak ada di drive-nya.",
+  "error.FOLDER_DISABLED": "Folder ini sedang dimatikan.",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
