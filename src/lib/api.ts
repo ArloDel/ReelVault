@@ -92,3 +92,20 @@ export const onScanStarted = on<null>("scan_started");
 export const onScanProgress = on<ScanProgress>("scan_progress");
 export const onScanError = on<FolderError>("scan_error");
 export const onScanCompleted = on<{ summary: ScanSummary }>("scan_completed");
+
+/** How the database came up. Rejects with DATABASE_UNAVAILABLE when it could not open at all. */
+export type Startup = "normal" | "restored" | "reset";
+export const databaseStatus = () => call<Startup>("database_status");
+
+/** A file the user may need to fix. */
+export interface ProblemFile {
+  id: string;
+  relPath: string;
+  status: "available" | "offline" | "missing";
+  /** Set when FFprobe could not read the file. */
+  probeError: string | null;
+  movieTitle: string;
+}
+
+/** Files of one folder that are missing or could not be read, by path. */
+export const listProblemFiles = (folderId: string) => call<ProblemFile[]>("list_problem_files", { folderId });
