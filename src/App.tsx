@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AppLayout } from "@/components/layout/AppLayout";
+import { StartupGate } from "@/components/layout/StartupGate";
 import { t } from "@/lib/i18n";
 import { PlayerSpike } from "@/pages/player/PlayerSpike";
 
@@ -16,19 +17,21 @@ function PlaceholderPage({ title }: { title: string }) {
 export default function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="player-spike" element={<PlayerSpike />} />
-        <Route element={<AppLayout />}>
-          <Route index element={<PlaceholderPage title="nav.home" />} />
-          <Route path="movies" element={<PlaceholderPage title="nav.movies" />} />
-          <Route path="genres" element={<PlaceholderPage title="nav.genres" />} />
-          <Route path="watchlist" element={<PlaceholderPage title="nav.watchlist" />} />
-          <Route path="favorites" element={<PlaceholderPage title="nav.favorites" />} />
-          <Route path="recently-watched" element={<PlaceholderPage title="nav.recentlyWatched" />} />
-          <Route path="settings" element={<PlaceholderPage title="nav.settings" />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Route>
-      </Routes>
+      <StartupGate>
+        <Routes>
+          <Route path="player-spike" element={<PlayerSpike />} />
+          <Route element={<AppLayout />}>
+            <Route index element={<PlaceholderPage title="nav.home" />} />
+            <Route path="movies" element={<PlaceholderPage title="nav.movies" />} />
+            <Route path="genres" element={<PlaceholderPage title="nav.genres" />} />
+            <Route path="watchlist" element={<PlaceholderPage title="nav.watchlist" />} />
+            <Route path="favorites" element={<PlaceholderPage title="nav.favorites" />} />
+            <Route path="recently-watched" element={<PlaceholderPage title="nav.recentlyWatched" />} />
+            <Route path="settings" element={<PlaceholderPage title="nav.settings" />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Route>
+        </Routes>
+      </StartupGate>
     </BrowserRouter>
   );
 }

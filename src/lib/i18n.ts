@@ -24,6 +24,10 @@ const en = {
   "error.DRIVE_OFFLINE": "The drive of this folder is not connected.",
   "error.FOLDER_MISSING": "The folder is no longer on its drive.",
   "error.FOLDER_DISABLED": "This folder is turned off.",
+  "startup.unavailable.title": "ReelVault cannot open its library",
+  "startup.unavailable.description": "The library database could not be opened or rebuilt. Your film files are untouched. Restart the app; if this keeps happening, send the text below in a bug report.",
+  "startup.restored": "The library database was damaged, so the newest backup was used. Changes since that backup are gone.",
+  "startup.reset": "The library database was damaged and no backup could be used, so the library starts empty. The damaged file was kept next to the new one.",
 };
 
 const id: typeof en = {
@@ -50,6 +54,10 @@ const id: typeof en = {
   "error.DRIVE_OFFLINE": "Drive folder ini tidak tersambung.",
   "error.FOLDER_MISSING": "Folder sudah tidak ada di drive-nya.",
   "error.FOLDER_DISABLED": "Folder ini sedang dimatikan.",
+  "startup.unavailable.title": "ReelVault tidak bisa membuka library",
+  "startup.unavailable.description": "Database library tidak bisa dibuka atau dibuat ulang. File film kamu tidak tersentuh. Buka ulang aplikasi. Bila terus terjadi, kirim teks di bawah dalam laporan bug.",
+  "startup.restored": "Database library rusak, jadi backup terbaru dipakai. Perubahan setelah backup itu hilang.",
+  "startup.reset": "Database library rusak dan tidak ada backup yang bisa dipakai, jadi library mulai kosong. File yang rusak tetap disimpan di sebelah file baru.",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
