@@ -39,6 +39,7 @@ const en = {
   "error.NETWORK_FOLDER_UNSUPPORTED": "Network folders are not supported yet. Pick a folder on this computer or an external drive.",
   "error.FOLDER_ALREADY_COVERED": "This folder is already in the library, or inside a folder that is.",
   "error.FOLDER_CONTAINS_LIBRARY_FOLDER": "This folder holds a folder that is already in the library. Remove that one first.",
+  "common.cancel": "Cancel",
 };
 
 const id: typeof en = {
@@ -80,6 +81,7 @@ const id: typeof en = {
   "error.NETWORK_FOLDER_UNSUPPORTED": "Folder jaringan belum didukung. Pilih folder di komputer ini atau hard disk eksternal.",
   "error.FOLDER_ALREADY_COVERED": "Folder ini sudah ada di library, atau berada di dalam folder library.",
   "error.FOLDER_CONTAINS_LIBRARY_FOLDER": "Folder ini berisi folder yang sudah ada di library. Hapus folder itu dulu.",
+  "common.cancel": "Batal",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
