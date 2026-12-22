@@ -3,6 +3,7 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import { StartupGate } from "@/components/layout/StartupGate";
 import { t } from "@/lib/i18n";
 import { PlayerSpike } from "@/pages/player/PlayerSpike";
+import { WelcomeGate } from "@/pages/welcome/Welcome";
 
 // ponytail: one stand-in for every page. Tasks 7, 9, 14 and 15 replace each use with the real page.
 function PlaceholderPage({ title }: { title: string }) {
@@ -20,7 +21,13 @@ export default function App() {
       <StartupGate>
         <Routes>
           <Route path="player-spike" element={<PlayerSpike />} />
-          <Route element={<AppLayout />}>
+          <Route
+            element={
+              <WelcomeGate>
+                <AppLayout />
+              </WelcomeGate>
+            }
+          >
             <Route index element={<PlaceholderPage title="nav.home" />} />
             <Route path="movies" element={<PlaceholderPage title="nav.movies" />} />
             <Route path="genres" element={<PlaceholderPage title="nav.genres" />} />
