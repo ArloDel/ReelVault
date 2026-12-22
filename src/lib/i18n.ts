@@ -1,3 +1,5 @@
+import type { AppError } from "./api";
+
 const en = {
   "nav.main": "Main navigation",
   "nav.home": "Home",
@@ -10,6 +12,7 @@ const en = {
   "nav.settings": "Settings",
   "page.empty": "Nothing here yet.",
   "scan.progress": "{done} of {total}",
+  "error.SCAN_RUNNING": "A scan is already running.",
 };
 
 const id: typeof en = {
@@ -24,6 +27,7 @@ const id: typeof en = {
   "nav.settings": "Pengaturan",
   "page.empty": "Belum ada isi.",
   "scan.progress": "{done} dari {total}",
+  "error.SCAN_RUNNING": "Scan sedang berjalan.",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
@@ -39,4 +43,9 @@ export function setLanguage(lang: Language): void {
 export function t(key: string, values?: Record<string, string | number>): string {
   const text = dictionaries[language][key] ?? key;
   return values ? text.replace(/\{(\w+)\}/g, (slot, name: string) => String(values[name] ?? slot)) : text;
+}
+
+/** The error in the user's language, or the backend's own message for a code without text. */
+export function errorText(error: AppError): string {
+  return dictionaries[language][`error.${error.code}`] ?? error.message;
 }
