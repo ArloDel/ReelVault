@@ -9,6 +9,7 @@ const en = {
   "nav.recentlyWatched": "Recently Watched",
   "nav.settings": "Settings",
   "page.empty": "Nothing here yet.",
+  "scan.progress": "{done} of {total}",
 };
 
 const id: typeof en = {
@@ -22,6 +23,7 @@ const id: typeof en = {
   "nav.recentlyWatched": "Terakhir Ditonton",
   "nav.settings": "Pengaturan",
   "page.empty": "Belum ada isi.",
+  "scan.progress": "{done} dari {total}",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
@@ -34,6 +36,7 @@ export function setLanguage(lang: Language): void {
   language = lang;
 }
 
-export function t(key: string): string {
-  return dictionaries[language][key] ?? key;
+export function t(key: string, values?: Record<string, string | number>): string {
+  const text = dictionaries[language][key] ?? key;
+  return values ? text.replace(/\{(\w+)\}/g, (slot, name: string) => String(values[name] ?? slot)) : text;
 }
