@@ -1008,6 +1008,14 @@ pub mod commands {
     }
 
     #[tauri::command]
+    pub async fn list_problem_files(
+        scanner: State<'_, Scanner>,
+        folder_id: String,
+    ) -> AppResult<Vec<super::ProblemFile>> {
+        super::problem_files(&scanner.ctx.pool, &folder_id).await
+    }
+
+    #[tauri::command]
     pub async fn relink_media(
         scanner: State<'_, Scanner>,
         media_id: String,

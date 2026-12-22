@@ -53,6 +53,7 @@ pub fn run() {
             scanner::commands::cancel_scan,
             scanner::commands::refresh_availability,
             scanner::commands::relink_media,
+            scanner::commands::list_problem_files,
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
