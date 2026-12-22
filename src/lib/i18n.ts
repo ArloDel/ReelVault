@@ -40,6 +40,17 @@ const en = {
   "error.FOLDER_ALREADY_COVERED": "This folder is already in the library, or inside a folder that is.",
   "error.FOLDER_CONTAINS_LIBRARY_FOLDER": "This folder holds a folder that is already in the library. Remove that one first.",
   "common.cancel": "Cancel",
+  "problems.count": "{count} files need attention",
+  "problems.missing": "Not found where it was. Its watch history is kept.",
+  "problems.unreadable": "FFprobe could not read this file. The film is still in the library.",
+  "problems.relink": "Find file",
+  "problems.relinkTitle": "Where is {title} now?",
+  "problems.videoFiles": "Video files",
+  "error.NOT_IN_LIBRARY": "That file is not inside a library folder. Add its folder first.",
+  "error.NOT_A_VIDEO": "That is not a video file.",
+  "error.MEDIA_PATH_TAKEN": "That file already belongs to another film in the library.",
+  "error.MEDIA_UNKNOWN": "This file is no longer in the library.",
+  "error.FILE_NOT_FOUND": "That file does not exist anymore.",
 };
 
 const id: typeof en = {
@@ -82,6 +93,17 @@ const id: typeof en = {
   "error.FOLDER_ALREADY_COVERED": "Folder ini sudah ada di library, atau berada di dalam folder library.",
   "error.FOLDER_CONTAINS_LIBRARY_FOLDER": "Folder ini berisi folder yang sudah ada di library. Hapus folder itu dulu.",
   "common.cancel": "Batal",
+  "problems.count": "{count} file perlu dicek",
+  "problems.missing": "Tidak ada di tempat semula. Riwayat tontonnya tetap disimpan.",
+  "problems.unreadable": "FFprobe tidak bisa membaca file ini. Filmnya tetap ada di library.",
+  "problems.relink": "Cari file",
+  "problems.relinkTitle": "Di mana {title} sekarang?",
+  "problems.videoFiles": "File video",
+  "error.NOT_IN_LIBRARY": "File itu tidak berada di dalam folder library. Tambahkan foldernya dulu.",
+  "error.NOT_A_VIDEO": "Itu bukan file video.",
+  "error.MEDIA_PATH_TAKEN": "File itu sudah dipakai film lain di library.",
+  "error.MEDIA_UNKNOWN": "File ini sudah tidak ada di library.",
+  "error.FILE_NOT_FOUND": "File itu sudah tidak ada.",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
