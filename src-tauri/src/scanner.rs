@@ -167,6 +167,15 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
     let mut done = summary.unchanged as usize;
     let mut last_progress: Option<Instant> = None;
     let mut claimed = HashSet::new();
+    // The total, before the first batch: probing 50 files can take a while.
+    if let Some((_, first)) = work.first() {
+        (ctx.on_progress)(&ScanProgress {
+            folder_id: folder_id.to_owned(),
+            done,
+            total,
+            current_file: first.rel_path.clone(),
+        });
+    }
     for batch in work.chunks(BATCH) {
         if ctx.cancel.load(Ordering::Relaxed) {
             return Err(known("SCAN_CANCELLED", "The scan was stopped".into()));
@@ -1893,5 +1902,21 @@ mod tests {
                 ("Dune (2021).mkv", "missing", None, "Dune"),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn progress_shows_the_total_before_the_first_probe() {
+        let mut lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.write("Alien (1979).mkv");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (log, probed) = (seen.clone(), lib.probed.clone());
+        lib.ctx.on_progress = Arc::new(move |p| {
+            log.lock()
+                .unwrap()
+                .push((p.done, p.total, probed.lock().unwrap().len()));
+        });
+        lib.scan().await;
+        assert_eq!(seen.lock().unwrap().first(), Some(&(0, 2, 0)));
     }
 }
