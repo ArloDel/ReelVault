@@ -4,6 +4,7 @@ pub mod error;
 pub mod ffprobe;
 pub mod filename;
 pub mod library;
+pub mod scanner;
 pub mod volume;
 
 use std::path::Path;
@@ -48,16 +49,27 @@ pub fn run() {
             library::set_folder_enabled,
             library::add_excluded_folder,
             library::remove_excluded_folder,
+            scanner::commands::scan_library,
+            scanner::commands::cancel_scan,
+            scanner::commands::refresh_availability,
+            scanner::commands::relink_media,
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
             let status =
-                tauri::async_runtime::block_on(start_database(&dir)).map(|(pool, startup)| {
+                tauri::async_runtime::block_on(start_database(&dir)).and_then(|(pool, startup)| {
+                    app.manage(scanner::commands::scanner(app.handle(), pool.clone())?);
                     app.manage(pool);
-                    startup
+                    Ok(startup)
                 });
             app.manage(DatabaseStatus(status.map_err(|error| error.to_string())));
+            scanner::commands::on_return(app.handle());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(true) = event {
+                scanner::commands::on_return(window.app_handle());
+            }
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

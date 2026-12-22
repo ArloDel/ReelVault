@@ -28,16 +28,30 @@ pub fn resolve(volumes: &dyn Volumes, volume_id: &str, rel_path: &str) -> Option
 
 /// Checks a folder picked by the user and returns its real path on a local drive.
 pub fn local_dir(path: &Path) -> AppResult<PathBuf> {
+    local_path(path, Path::is_dir, "FOLDER_NOT_FOUND", "Folder")
+}
+
+/// Checks a file picked by the user and returns its real path on a local drive.
+pub fn local_file(path: &Path) -> AppResult<PathBuf> {
+    local_path(path, Path::is_file, "FILE_NOT_FOUND", "File")
+}
+
+fn local_path(
+    path: &Path,
+    wanted: fn(&Path) -> bool,
+    code: &'static str,
+    kind: &str,
+) -> AppResult<PathBuf> {
     // Before touching the disk: an unreachable server would block for a long time.
     reject_network(path)?;
     // Real casing, and the real drive behind `subst`, junctions, and mapped network drives.
     let real = path
         .canonicalize()
         .ok()
-        .filter(|real| real.is_dir())
+        .filter(|real| wanted(real))
         .ok_or_else(|| AppError::Known {
-            code: "FOLDER_NOT_FOUND",
-            message: format!("Folder not found: {}", path.display()),
+            code,
+            message: format!("{kind} not found: {}", path.display()),
         })?;
     reject_network(&real)?;
     Ok(match real.components().next() {
@@ -176,6 +190,23 @@ mod tests {
         for path in [dir.path().join("gone"), file] {
             assert_eq!(local_dir(&path).unwrap_err().code(), "FOLDER_NOT_FOUND");
         }
+    }
+
+    #[test]
+    fn file_is_checked_like_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Dune.mkv");
+        std::fs::write(&file, "").unwrap();
+        assert!(
+            local_file(&dir.path().join("DUNE.MKV"))
+                .unwrap()
+                .ends_with("Dune.mkv")
+        );
+        for path in [dir.path().to_owned(), dir.path().join("gone.mkv")] {
+            assert_eq!(local_file(&path).unwrap_err().code(), "FILE_NOT_FOUND");
+        }
+        let error = local_file(Path::new("\\\\server\\film\\Dune.mkv")).unwrap_err();
+        assert_eq!(error.code(), "NETWORK_FOLDER_UNSUPPORTED");
     }
 
     #[test]
