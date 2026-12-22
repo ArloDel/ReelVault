@@ -33,12 +33,17 @@ export function ScanStatus() {
             )}
             <span className="min-w-0 truncate text-muted-foreground">{scan.currentFile}</span>
           </div>
-          <progress
-            className="mt-2 block h-1 w-full appearance-none overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary"
-            value={scan.total > 0 ? scan.done : undefined}
-            max={scan.total || undefined}
-            aria-label={t("scan.running")}
-          />
+          {scan.total > 0 ? (
+            <progress
+              className="mt-2 block h-1 w-full appearance-none overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary"
+              value={scan.done}
+              max={scan.total}
+              aria-label={t("scan.running")}
+            />
+          ) : (
+            // Still listing the files: the total is not known yet.
+            <div className="mt-2 h-1 w-full animate-pulse rounded-full bg-muted-foreground/40" aria-hidden />
+          )}
         </div>
         <Button variant="outline" size="sm" onClick={() => void cancelScan()}>
           {t("scan.stop")}
