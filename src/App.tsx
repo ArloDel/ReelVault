@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { StartupGate } from "@/components/layout/StartupGate";
 import { t } from "@/lib/i18n";
+import { LibraryPage } from "@/pages/library/LibraryPage";
 import { PlayerSpike } from "@/pages/player/PlayerSpike";
 import { WelcomeGate } from "@/pages/welcome/Welcome";
 
@@ -34,6 +35,7 @@ export default function App() {
             <Route path="watchlist" element={<PlaceholderPage title="nav.watchlist" />} />
             <Route path="favorites" element={<PlaceholderPage title="nav.favorites" />} />
             <Route path="recently-watched" element={<PlaceholderPage title="nav.recentlyWatched" />} />
+            <Route path="library" element={<LibraryPage />} />
             <Route path="settings" element={<PlaceholderPage title="nav.settings" />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

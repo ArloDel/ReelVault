@@ -68,6 +68,9 @@ const en = {
   "folders.removeConfirm": "The folder is hidden from the library. Film files are not deleted.",
   "error.NOT_INSIDE_LIBRARY_FOLDER": "Pick a folder inside this library folder.",
   "error.LIBRARY_FOLDER_UNKNOWN": "This folder is no longer in the library.",
+  "nav.library": "Library",
+  "library.description": "Folders ReelVault reads films from. Film files are only read, never changed.",
+  "library.scanAll": "Scan all",
 };
 
 const id: typeof en = {
@@ -138,6 +141,9 @@ const id: typeof en = {
   "folders.removeConfirm": "Folder disembunyikan dari library. File film tidak dihapus.",
   "error.NOT_INSIDE_LIBRARY_FOLDER": "Pilih folder di dalam folder library ini.",
   "error.LIBRARY_FOLDER_UNKNOWN": "Folder ini sudah tidak ada di library.",
+  "nav.library": "Library",
+  "library.description": "Folder tempat ReelVault membaca film. File film hanya dibaca, tidak pernah diubah.",
+  "library.scanAll": "Scan semua",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };

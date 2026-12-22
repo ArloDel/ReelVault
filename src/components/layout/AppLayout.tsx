@@ -1,4 +1,14 @@
-import { Bookmark, Clapperboard, Film, Heart, History, House, Settings, type LucideIcon } from "lucide-react";
+import {
+  Bookmark,
+  Clapperboard,
+  Film,
+  FolderOpen,
+  Heart,
+  History,
+  House,
+  Settings,
+  type LucideIcon,
+} from "lucide-react";
 import { NavLink, Outlet } from "react-router";
 import { ScanStatus } from "@/components/common/ScanStatus";
 import { t } from "@/lib/i18n";
@@ -38,7 +48,8 @@ export function AppLayout() {
           <NavItem to="/favorites" icon={Heart} label="nav.favorites" />
           <NavItem to="/recently-watched" icon={History} label="nav.recentlyWatched" />
         </ul>
-        <ul className="mt-auto pt-6">
+        <ul className="mt-auto space-y-1 pt-6">
+          <NavItem to="/library" icon={FolderOpen} label="nav.library" />
           <NavItem to="/settings" icon={Settings} label="nav.settings" />
         </ul>
       </nav>
