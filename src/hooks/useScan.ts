@@ -1,4 +1,13 @@
-import type { FolderError, ScanProgress, ScanSummary } from "@/lib/api";
+import { useSyncExternalStore } from "react";
+import {
+  onScanCompleted,
+  onScanError,
+  onScanProgress,
+  onScanStarted,
+  type FolderError,
+  type ScanProgress,
+  type ScanSummary,
+} from "@/lib/api";
 
 export interface ScanState {
   running: boolean;
@@ -40,4 +49,33 @@ export function scanReducer(state: ScanState, event: ScanEvent): ScanState {
     case "completed":
       return { ...state, running: false, summary: event.summary };
   }
+}
+
+let state = idle;
+const listeners = new Set<() => void>();
+let listening = false;
+
+function dispatch(event: ScanEvent) {
+  state = scanReducer(state, event);
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void) {
+  // One set of event listeners for the whole app, kept for its lifetime.
+  if (!listening) {
+    listening = true;
+    void onScanStarted(() => dispatch({ type: "started" }));
+    void onScanProgress((progress) => dispatch({ type: "progress", progress }));
+    void onScanError((error) => dispatch({ type: "error", error }));
+    void onScanCompleted(({ summary }) => dispatch({ type: "completed", summary }));
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** The scan running in the background, shared by every page. */
+export function useScan(): ScanState {
+  return useSyncExternalStore(subscribe, () => state);
 }
