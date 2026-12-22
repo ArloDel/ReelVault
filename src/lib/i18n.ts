@@ -28,6 +28,11 @@ const en = {
   "startup.unavailable.description": "The library database could not be opened or rebuilt. Your film files are untouched. Restart the app; if this keeps happening, send the text below in a bug report.",
   "startup.restored": "The library database was damaged, so the newest backup was used. Changes since that backup are gone.",
   "startup.reset": "The library database was damaged and no backup could be used, so the library starts empty. The damaged file was kept next to the new one.",
+  "folders.pick": "Choose a movie folder",
+  "error.FOLDER_NOT_FOUND": "That folder does not exist anymore.",
+  "error.NETWORK_FOLDER_UNSUPPORTED": "Network folders are not supported yet. Pick a folder on this computer or an external drive.",
+  "error.FOLDER_ALREADY_COVERED": "This folder is already in the library, or inside a folder that is.",
+  "error.FOLDER_CONTAINS_LIBRARY_FOLDER": "This folder holds a folder that is already in the library. Remove that one first.",
 };
 
 const id: typeof en = {
@@ -58,6 +63,11 @@ const id: typeof en = {
   "startup.unavailable.description": "Database library tidak bisa dibuka atau dibuat ulang. File film kamu tidak tersentuh. Buka ulang aplikasi. Bila terus terjadi, kirim teks di bawah dalam laporan bug.",
   "startup.restored": "Database library rusak, jadi backup terbaru dipakai. Perubahan setelah backup itu hilang.",
   "startup.reset": "Database library rusak dan tidak ada backup yang bisa dipakai, jadi library mulai kosong. File yang rusak tetap disimpan di sebelah file baru.",
+  "folders.pick": "Pilih folder film",
+  "error.FOLDER_NOT_FOUND": "Folder itu sudah tidak ada.",
+  "error.NETWORK_FOLDER_UNSUPPORTED": "Folder jaringan belum didukung. Pilih folder di komputer ini atau hard disk eksternal.",
+  "error.FOLDER_ALREADY_COVERED": "Folder ini sudah ada di library, atau berada di dalam folder library.",
+  "error.FOLDER_CONTAINS_LIBRARY_FOLDER": "Folder ini berisi folder yang sudah ada di library. Hapus folder itu dulu.",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
