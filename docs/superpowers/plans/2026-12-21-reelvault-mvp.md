@@ -225,12 +225,12 @@ src/
 - Consumes: command dan event Task 4 dan 6.
 - Produces: hook `useScan(): { running, done, total, currentFile, summary }`; `<EmptyState>`; `<ErrorState>`.
 
-- [ ] Tes gagal: reducer `useScan` memproses started → progress → completed, dan menyimpan ringkasan.
-- [ ] Buat Welcome (tampil bila belum ada folder), pemilih folder Tauri, dan bar progres yang tampil di semua halaman.
-- [ ] Buat Library Management: daftar folder, status drive, scan terakhir, rescan, sembunyikan, folder dikecualikan, daftar file error, relink file hilang.
-- [ ] Panggil `database_status` saat start. `restored`: beri tahu backup terbaru dipakai. `reset`: beri tahu library mulai kosong dan file lama disimpan. `DATABASE_UNAVAILABLE`: tampilkan ErrorState satu layar penuh, jangan panggil command lain.
-- [ ] Teks konfirmasi hapus folder: "Folder disembunyikan dari library. File film tidak dihapus."
-- [ ] Cek nyata: tambah folder film user. UI tetap lancar saat scan. Tes lulus. Commit `feat: library screens`.
+- [x] Tes gagal: reducer `useScan` memproses started → progress → completed, dan menyimpan ringkasan.
+- [x] Buat Welcome (tampil bila belum ada folder), pemilih folder Tauri, dan bar progres yang tampil di semua halaman.
+- [x] Buat Library Management: daftar folder, status drive, scan terakhir, rescan, sembunyikan, folder dikecualikan, daftar file error, relink file hilang.
+- [x] Panggil `database_status` saat start. `restored`: beri tahu backup terbaru dipakai. `reset`: beri tahu library mulai kosong dan file lama disimpan. `DATABASE_UNAVAILABLE`: tampilkan ErrorState satu layar penuh, jangan panggil command lain.
+- [x] Teks konfirmasi hapus folder: "Folder disembunyikan dari library. File film tidak dihapus."
+- [x] Cek nyata: tambah folder film user. UI tetap lancar saat scan. Tes lulus. Commit `feat: library screens`.
 
 ### Task 8: Data film
 
