@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use sqlx::{
-    SqlitePool,
+    Sqlite, SqlitePool, Transaction,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
@@ -20,6 +20,12 @@ pub async fn open(path: &Path) -> AppResult<SqlitePool> {
     let pool = SqlitePoolOptions::new().connect_with(options).await?;
     sqlx::migrate!().run(&pool).await?;
     Ok(pool)
+}
+
+/// Starts a transaction that may read before it writes. A plain one fails when another writer
+/// gets in between; this one waits for its turn first.
+pub async fn begin_write(pool: &SqlitePool) -> AppResult<Transaction<'static, Sqlite>> {
+    Ok(pool.begin_with("BEGIN IMMEDIATE").await?)
 }
 
 #[cfg(test)]
@@ -114,5 +120,34 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(id, "m");
+    }
+
+    #[tokio::test]
+    async fn write_that_reads_first_survives_another_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = open(&dir.path().join("reelvault.db")).await.unwrap();
+        sqlx::query(MOVIE).execute(&pool).await.unwrap();
+        let writer = async || {
+            for _ in 0..50 {
+                let mut tx = begin_write(&pool).await?;
+                let runtime: Option<i64> = sqlx::query_scalar("SELECT runtime FROM movie")
+                    .fetch_one(&mut *tx)
+                    .await?;
+                sqlx::query("UPDATE movie SET runtime = ?")
+                    .bind(runtime.unwrap_or(0) + 1)
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+            }
+            AppResult::Ok(())
+        };
+        let (a, b) = tokio::join!(writer(), writer());
+        a.unwrap();
+        b.unwrap();
+        let runtime: i64 = sqlx::query_scalar("SELECT runtime FROM movie")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(runtime, 100);
     }
 }

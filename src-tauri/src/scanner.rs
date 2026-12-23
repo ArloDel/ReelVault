@@ -21,6 +21,7 @@ use sqlx::{SqliteConnection, SqlitePool};
 use walkdir::{DirEntry, WalkDir};
 
 use crate::{
+    db::begin_write,
     error::{AppError, AppResult},
     ffprobe::ProbeInfo,
     filename::{ParsedName, normalize_title, parse_name},
@@ -150,7 +151,7 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
         }
     }
 
-    let mut tx = ctx.pool.begin().await?;
+    let mut tx = begin_write(&ctx.pool).await?;
     for (id, found) in &revived {
         sqlx::query(
             "UPDATE media_file SET status = 'available', rel_path = ?, file_name = ? WHERE id = ?",
@@ -187,7 +188,7 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
             .collect();
         let inspected: Vec<_> = stream::iter(inspections).buffered(PROBES).collect().await;
 
-        let mut tx = ctx.pool.begin().await?;
+        let mut tx = begin_write(&ctx.pool).await?;
         for (id, found, fingerprint, moved_from, probe) in inspected {
             let path = root.join(&found.rel_path).to_string_lossy().into_owned();
             let fingerprint = match fingerprint {
@@ -273,7 +274,7 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
     .bind(folder_id)
     .fetch_all(&ctx.pool)
     .await?;
-    let mut tx = ctx.pool.begin().await?;
+    let mut tx = begin_write(&ctx.pool).await?;
     for (id, rel_path) in present {
         let unreadable = walked
             .unreadable
@@ -568,7 +569,7 @@ pub async fn relink_media(ctx: &ScanContext, media_id: &str, path: &Path) -> App
     };
     let probe = (ctx.probe)(path.to_owned()).await;
     let probe_error = probe.as_ref().err().map(ToString::to_string);
-    let mut tx = ctx.pool.begin().await?;
+    let mut tx = begin_write(&ctx.pool).await?;
     move_file(&mut tx, media_id, &folder_id, &found).await?;
     update_file(
         &mut tx,

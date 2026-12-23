@@ -5,6 +5,7 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 
 use crate::{
+    db::begin_write,
     error::{AppError, AppResult},
     volume::{Volumes, WindowsVolumes, local_dir, resolve},
 };
@@ -54,7 +55,7 @@ pub async fn add_folder(
         .and_then(|n| n.to_str())
         .unwrap_or(full_path);
 
-    let mut tx = pool.begin().await?;
+    let mut tx = begin_write(pool).await?;
     let known: Vec<(String, String, bool)> = sqlx::query_as(
         "SELECT id, rel_path, removed_at IS NOT NULL FROM library_folder WHERE volume_id = ?",
     )
