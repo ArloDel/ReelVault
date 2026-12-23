@@ -1,5 +1,12 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getMovies, type AppError, type MoviePage, type MovieQuery } from "@/lib/api";
+import {
+  getMovieDetail,
+  getMovies,
+  type AppError,
+  type MovieDetail,
+  type MoviePage,
+  type MovieQuery,
+} from "@/lib/api";
 import { useScan } from "./useScan";
 
 /** Every film that matches. The old list stays on screen until the new one is here. */
@@ -12,6 +19,15 @@ export function useMovies(query: MovieQuery) {
     placeholderData: keepPreviousData,
     // Films show up while a first scan is still going.
     refetchInterval: scan.running ? 5000 : false,
+  });
+}
+
+/** Everything about one film. */
+export function useMovie(id: string) {
+  return useQuery<MovieDetail, AppError>({
+    queryKey: ["movie", id],
+    queryFn: () => getMovieDetail(id),
+    retry: (count, error) => error.code !== "MOVIE_UNKNOWN" && count < 3,
   });
 }
 

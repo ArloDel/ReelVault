@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { Modal } from "@/components/common/Modal";
 import { Button } from "@/components/ui/button";
 import { t } from "@/lib/i18n";
 
@@ -18,27 +18,12 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onClose: () => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const dialog = ref.current;
-    if (open && !dialog?.open) dialog?.showModal();
-    if (!open && dialog?.open) dialog.close();
-  }, [open]);
-
+  if (!open) return null;
   return (
-    <dialog
-      ref={ref}
-      onClose={onClose}
-      aria-labelledby="confirm-title"
-      className="m-auto w-full max-w-sm rounded-xl border bg-popover p-6 text-popover-foreground shadow-xl backdrop:bg-black/60"
-    >
-      <h2 id="confirm-title" className="text-base font-semibold">
-        {title}
-      </h2>
+    <Modal title={title} onClose={onClose}>
       <p className="mt-2 text-sm text-muted-foreground">{description}</p>
       <div className="mt-6 flex justify-end gap-2">
-        <Button variant="outline" onClick={onClose} autoFocus>
+        <Button variant="outline" onClick={onClose}>
           {t("common.cancel")}
         </Button>
         <Button
@@ -51,6 +36,6 @@ export function ConfirmDialog({
           {confirmLabel}
         </Button>
       </div>
-    </dialog>
+    </Modal>
   );
 }

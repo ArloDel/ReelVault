@@ -8,7 +8,7 @@ test("an empty address filters nothing", () => {
 });
 
 test("reads every filter from the address", () => {
-  expect(read("q=dune&genre=g1&rating=7&resolution=uhd&sort=added_desc&favorites=1&watched=1&added=1")).toEqual({
+  expect(read("q=dune&genre=g1&rating=7&resolution=uhd&sort=added_desc&favorites=1&watched=1&added=1&review=1")).toEqual({
     text: "dune",
     genreIds: ["g1"],
     ratingMin: 7,
@@ -17,6 +17,7 @@ test("reads every filter from the address", () => {
     favorites: true,
     recentlyWatched: true,
     recentlyAdded: true,
+    needsReview: true,
   });
 });
 

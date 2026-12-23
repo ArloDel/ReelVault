@@ -27,7 +27,7 @@ for (let year = Math.floor(new Date().getFullYear() / 10) * 10; year >= OLDEST_D
 DECADES.push("older");
 
 /** Address parameters that narrow the list. Sorting does not. */
-export const FILTER_KEYS = ["q", "genre", "decade", "rating", "length", "resolution", "favorites", "watched", "added"];
+export const FILTER_KEYS = ["q", "genre", "decade", "rating", "length", "resolution", "favorites", "watched", "added", "review"];
 
 /** The filters live in the address, so Back brings them back. Unknown values are ignored. */
 export function toMovieQuery(params: URLSearchParams): MovieQuery {
@@ -55,6 +55,7 @@ export function toMovieQuery(params: URLSearchParams): MovieQuery {
   if (params.has("favorites")) query.favorites = true;
   if (params.has("watched")) query.recentlyWatched = true;
   if (params.has("added")) query.recentlyAdded = true;
+  if (params.has("review")) query.needsReview = true;
   const sort = known(SORTS, "sort");
   if (sort) query.sort = sort;
   return query;

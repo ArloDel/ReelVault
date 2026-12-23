@@ -1,25 +1,22 @@
 import { useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { ArrowLeft, Bookmark, Heart, Play, RotateCcw, Star } from "lucide-react";
+import { ArrowLeft, Bookmark, Heart, Pencil, Play, RotateCcw, Star } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ErrorState } from "@/components/common/ErrorState";
 import { Poster } from "@/components/movie-card/Poster";
 import { Button } from "@/components/ui/button";
-import { useMovieAction } from "@/hooks/useMovies";
-import { getMovieDetail, setFavorite, setWatchlist, type AppError, type MovieDetail } from "@/lib/api";
+import { setMovieDialog } from "@/hooks/useMovieDialog";
+import { useMovie, useMovieAction } from "@/hooks/useMovies";
+import { setFavorite, setWatchlist, type MovieDetail } from "@/lib/api";
 import { formatClock, formatRuntime } from "@/lib/format";
 import { errorText, t } from "@/lib/i18n";
 import { FileList } from "./FileList";
+import { MatchNotice } from "./MatchNotice";
 
 export function MovieDetailPage() {
   const { movieId = "" } = useParams();
   const navigate = useNavigate();
-  const movie = useQuery<MovieDetail, AppError>({
-    queryKey: ["movie", movieId],
-    queryFn: () => getMovieDetail(movieId),
-    retry: (count, error) => error.code !== "MOVIE_UNKNOWN" && count < 3,
-  });
+  const movie = useMovie(movieId);
 
   return (
     <div className="relative isolate mx-auto max-w-5xl">
@@ -121,6 +118,15 @@ function Detail({ movie }: { movie: MovieDetail }) {
               label={t("nav.favorites")}
               onClick={() => action.mutate(() => setFavorite(movie.id, !movie.favorite))}
             />
+            <Button
+              size="lg"
+              variant="outline"
+              className="px-3"
+              onClick={() => setMovieDialog({ kind: "edit", movieId: movie.id })}
+            >
+              <Pencil aria-hidden />
+              {t("edit.heading")}
+            </Button>
           </div>
           {action.error && (
             <p role="alert" className="mt-3 text-sm text-destructive">
@@ -128,6 +134,7 @@ function Detail({ movie }: { movie: MovieDetail }) {
             </p>
           )}
 
+          <MatchNotice movie={movie} />
           {movie.synopsis && <p className="mt-6 max-w-prose leading-relaxed select-text">{movie.synopsis}</p>}
           <dl className="mt-6 max-w-prose space-y-3 text-sm">
             <People label={t("detail.director")} names={movie.directors} />
