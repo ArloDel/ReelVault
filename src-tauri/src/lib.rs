@@ -4,6 +4,7 @@ pub mod error;
 pub mod ffprobe;
 pub mod filename;
 pub mod library;
+pub mod movies;
 pub mod scanner;
 pub mod volume;
 
@@ -55,6 +56,14 @@ pub fn run() {
             scanner::commands::refresh_availability,
             scanner::commands::relink_media,
             scanner::commands::list_problem_files,
+            movies::commands::get_movies,
+            movies::commands::get_movie_detail,
+            movies::commands::list_genres,
+            movies::commands::set_favorite,
+            movies::commands::set_watchlist,
+            movies::commands::hide_movie,
+            movies::commands::unhide_movie,
+            movies::commands::list_hidden_movies,
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;

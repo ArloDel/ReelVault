@@ -243,7 +243,7 @@ src/
 - Produces: `struct MovieQuery { text, genre_ids, year_min, year_max, rating_min, runtime_min, runtime_max, resolution, favorites, watchlist, recently_watched, recently_added, sort, limit, offset }`; `struct MovieCard { id, title, release_year, rating, poster_path, status, position_sec, duration_sec, completed, favorite, in_watchlist }`; `struct MoviePage { items: Vec<MovieCard>, total: i64 }`; `struct MovieDetail` (semua metadata + `files`); command `get_movies(query)`, `get_movie_detail(movieId)`, `list_genres()`, `set_favorite(movieId, value)`, `set_watchlist(movieId, value)`, `hide_movie(movieId)`, `unhide_movie(movieId)`, `list_hidden_movies()`.
 - `sort`: `title_asc title_desc added_desc added_asc year_desc rating_desc watched_desc`. `resolution`: `sd hd fhd uhd`.
 
-- [ ] Tes gagal:
+- [x] Tes gagal:
   - `search_matches_title_year_genre_director_cast`
   - `search_matches_word_prefix`: `inter` menemukan Interstellar
   - `search_special_characters_do_not_error`: `"`, `*`, `-`, `'`, `AND`
@@ -252,8 +252,8 @@ src/
   - `hidden_movies_and_removed_folders_are_excluded`
   - `offline_movie_is_still_listed`
   - `recently_added_means_last_30_days`
-- [ ] Buat `movies.rs`. Tiap kata cari dibungkus kutip ganda dan diberi akhiran `*`.
-- [ ] Tes lulus. Commit `feat: movie queries`.
+- [x] Buat `movies.rs`. Tiap kata cari dibungkus kutip ganda dan diberi akhiran `*`.
+- [x] Tes lulus. Commit `feat: movie queries`.
 
 ### Task 9: Layar film dan detail
 
