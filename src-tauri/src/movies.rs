@@ -97,7 +97,7 @@ macro_rules! matching_films {
                 SELECT f.id FROM live f JOIN watch_progress w ON w.media_file_id = f.id
                 WHERE f.movie_id = m.id ORDER BY w.last_watched_at DESC LIMIT 1
              )
-             WHERE m.hidden_at IS NULL
+             WHERE (m.hidden_at IS NOT NULL) = ?13
                 AND EXISTS (SELECT 1 FROM live f WHERE f.movie_id = m.id)
                 AND (?1 IS NULL OR m.rowid IN (SELECT rowid FROM movie_fts WHERE movie_fts MATCH ?1))
                 AND (?2 = '[]' OR EXISTS (
@@ -127,9 +127,9 @@ macro_rules! matching_films {
     };
 }
 
-/// Fills `?1` to `?12` of `matching_films!`.
+/// Fills `?1` to `?13` of `matching_films!`.
 macro_rules! bind_filters {
-    ($sql:expr, $query:expr) => {
+    ($sql:expr, $query:expr, $hidden:expr) => {
         $sql.bind(search_words(&$query.text))
             .bind(serde_json::json!($query.genre_ids).to_string())
             .bind($query.year_min)
@@ -142,12 +142,22 @@ macro_rules! bind_filters {
             .bind($query.watchlist)
             .bind($query.recently_watched)
             .bind($query.recently_added.then(|| days_ago(30)))
+            .bind($hidden)
     };
 }
 
 pub async fn get_movies(pool: &SqlitePool, query: &MovieQuery) -> AppResult<MoviePage> {
+    find(pool, query, false).await
+}
+
+/// Hidden films by title. Those of a removed folder come back with the folder.
+pub async fn list_hidden(pool: &SqlitePool) -> AppResult<Vec<MovieCard>> {
+    Ok(find(pool, &MovieQuery::default(), true).await?.items)
+}
+
+async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<MoviePage> {
     let count = sqlx::query_scalar(matching_films!("SELECT count(*)", ""));
-    let total = bind_filters!(count, query).fetch_one(pool).await?;
+    let total = bind_filters!(count, query, hidden).fetch_one(pool).await?;
     let page = sqlx::query_as(matching_films!(
         "SELECT m.id, m.title, m.release_year, m.rating, m.poster_path,
             (SELECT f.status FROM live f WHERE f.movie_id = m.id
@@ -158,8 +168,8 @@ pub async fn get_movies(pool: &SqlitePool, query: &MovieQuery) -> AppResult<Movi
             m.favorited_at IS NOT NULL AS favorite,
             m.watchlisted_at IS NOT NULL AS in_watchlist",
         "ORDER BY
-            CASE ?13 WHEN 'added_asc' THEN m.created_at END,
-            CASE ?13
+            CASE ?14 WHEN 'added_asc' THEN m.created_at END,
+            CASE ?14
                 WHEN 'title_desc' THEN m.title
                 WHEN 'added_desc' THEN m.created_at
                 WHEN 'year_desc' THEN m.release_year
@@ -167,9 +177,9 @@ pub async fn get_movies(pool: &SqlitePool, query: &MovieQuery) -> AppResult<Movi
                 WHEN 'watched_desc' THEN p.last_watched_at
             END COLLATE NOCASE DESC NULLS LAST,
             m.title COLLATE NOCASE, m.release_year, m.id
-         LIMIT ?14 OFFSET ?15"
+         LIMIT ?15 OFFSET ?16"
     ));
-    let items = bind_filters!(page, query)
+    let items = bind_filters!(page, query, hidden)
         .bind(query.sort)
         // SQLite reads a negative limit as none.
         .bind(query.limit.unwrap_or(-1))
@@ -191,6 +201,17 @@ pub async fn set_favorite(pool: &SqlitePool, movie_id: &str, value: bool) -> App
 
 pub async fn set_watchlist(pool: &SqlitePool, movie_id: &str, value: bool) -> AppResult<()> {
     mark(pool, "UPDATE movie SET watchlisted_at = iif(?2, coalesce(watchlisted_at, ?3), NULL) WHERE id = ?1", movie_id, value).await
+}
+
+/// A hidden film leaves every list. Its files and watch progress stay.
+pub async fn set_hidden(pool: &SqlitePool, movie_id: &str, value: bool) -> AppResult<()> {
+    mark(
+        pool,
+        "UPDATE movie SET hidden_at = iif(?2, coalesce(hidden_at, ?3), NULL) WHERE id = ?1",
+        movie_id,
+        value,
+    )
+    .await
 }
 
 /// Runs an update that takes film, value, and the time now. Marking twice keeps the first time.
@@ -774,5 +795,25 @@ mod tests {
         ] {
             assert_eq!(result.unwrap_err().code(), "MOVIE_UNKNOWN");
         }
+    }
+
+    #[tokio::test]
+    async fn hidden_film_can_be_listed_and_brought_back() {
+        let pool = films(&["Dune", "Heat"]).await;
+        let hidden = async || -> Vec<String> {
+            let cards = list_hidden(&pool).await.unwrap();
+            cards.into_iter().map(|m| m.id).collect()
+        };
+        assert!(hidden().await.is_empty());
+        set_hidden(&pool, "Dune", true).await.unwrap();
+        assert_eq!(hidden().await, ["Dune"]);
+        assert_eq!(list(&pool, MovieQuery::default()).await, ["Heat"]);
+        set_hidden(&pool, "Dune", false).await.unwrap();
+        assert!(hidden().await.is_empty());
+        assert_eq!(list(&pool, MovieQuery::default()).await, ["Dune", "Heat"]);
+        assert_eq!(
+            set_hidden(&pool, "nope", true).await.unwrap_err().code(),
+            "MOVIE_UNKNOWN"
+        );
     }
 }
