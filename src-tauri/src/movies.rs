@@ -25,6 +25,7 @@ pub struct MovieQuery {
     pub recently_watched: bool,
     /// Films added in the last 30 days.
     pub recently_added: bool,
+    pub sort: Sort,
     /// `None` returns every film.
     pub limit: Option<i64>,
     pub offset: i64,
@@ -38,6 +39,21 @@ pub enum Resolution {
     Hd,
     Fhd,
     Uhd,
+}
+
+/// Films without the value come last. Ties go by title.
+#[derive(Debug, Clone, Copy, Default, Deserialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(rename_all = "snake_case")]
+pub enum Sort {
+    #[default]
+    TitleAsc,
+    TitleDesc,
+    AddedDesc,
+    AddedAsc,
+    YearDesc,
+    RatingDesc,
+    WatchedDesc,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
@@ -141,9 +157,20 @@ pub async fn get_movies(pool: &SqlitePool, query: &MovieQuery) -> AppResult<Movi
             coalesce(p.completed, 0) AS completed,
             m.favorited_at IS NOT NULL AS favorite,
             m.watchlisted_at IS NOT NULL AS in_watchlist",
-        "ORDER BY m.title COLLATE NOCASE, m.release_year, m.id LIMIT ?13 OFFSET ?14"
+        "ORDER BY
+            CASE ?13 WHEN 'added_asc' THEN m.created_at END,
+            CASE ?13
+                WHEN 'title_desc' THEN m.title
+                WHEN 'added_desc' THEN m.created_at
+                WHEN 'year_desc' THEN m.release_year
+                WHEN 'rating_desc' THEN m.rating
+                WHEN 'watched_desc' THEN p.last_watched_at
+            END COLLATE NOCASE DESC NULLS LAST,
+            m.title COLLATE NOCASE, m.release_year, m.id
+         LIMIT ?14 OFFSET ?15"
     ));
     let items = bind_filters!(page, query)
+        .bind(query.sort)
         // SQLite reads a negative limit as none.
         .bind(query.limit.unwrap_or(-1))
         .bind(query.offset)
@@ -606,5 +633,83 @@ mod tests {
             let label = format!("{query:?}");
             assert_eq!(list(&pool, query).await, expected, "{label}");
         }
+    }
+
+    /// Values differ per column, so no two sorts give the same order. `Empty` has none.
+    async fn sorted(sort: Sort) -> Vec<String> {
+        let pool = films(&["Gamma", "Empty", "alpha", "Beta"]).await;
+        run(
+            &pool,
+            "UPDATE movie SET created_at = '2026-01-01T00:00:00.000Z', release_year = 2000, rating = 9.0 WHERE id = 'alpha';
+             UPDATE movie SET created_at = '2026-03-01T00:00:00.000Z', release_year = 1990, rating = 6.0 WHERE id = 'Beta';
+             UPDATE movie SET created_at = '2026-02-01T00:00:00.000Z', release_year = 2010, rating = 7.5 WHERE id = 'Gamma';
+             INSERT INTO watch_progress (media_file_id, position_sec, last_watched_at)
+                VALUES ('alpha', 60, '2026-01-01T00:00:00.000Z'), ('Beta', 60, '2026-02-01T00:00:00.000Z')",
+        )
+        .await;
+        list(
+            &pool,
+            MovieQuery {
+                sort,
+                ..MovieQuery::default()
+            },
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn sort_title_asc() {
+        assert_eq!(
+            sorted(Sort::TitleAsc).await,
+            ["alpha", "Beta", "Empty", "Gamma"]
+        );
+    }
+
+    #[tokio::test]
+    async fn sort_title_desc() {
+        assert_eq!(
+            sorted(Sort::TitleDesc).await,
+            ["Gamma", "Empty", "Beta", "alpha"]
+        );
+    }
+
+    #[tokio::test]
+    async fn sort_added_desc() {
+        assert_eq!(
+            sorted(Sort::AddedDesc).await,
+            ["Beta", "Gamma", "alpha", "Empty"]
+        );
+    }
+
+    #[tokio::test]
+    async fn sort_added_asc() {
+        assert_eq!(
+            sorted(Sort::AddedAsc).await,
+            ["Empty", "alpha", "Gamma", "Beta"]
+        );
+    }
+
+    #[tokio::test]
+    async fn sort_year_desc() {
+        assert_eq!(
+            sorted(Sort::YearDesc).await,
+            ["Gamma", "alpha", "Beta", "Empty"]
+        );
+    }
+
+    #[tokio::test]
+    async fn sort_rating_desc() {
+        assert_eq!(
+            sorted(Sort::RatingDesc).await,
+            ["alpha", "Gamma", "Beta", "Empty"]
+        );
+    }
+
+    #[tokio::test]
+    async fn sort_watched_desc() {
+        assert_eq!(
+            sorted(Sort::WatchedDesc).await,
+            ["Beta", "alpha", "Empty", "Gamma"]
+        );
     }
 }
