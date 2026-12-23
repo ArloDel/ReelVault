@@ -187,6 +187,15 @@ const en = {
   "edit.error.releaseYear": "Enter a year from 1888 to 2100.",
   "edit.error.runtime": "Enter whole minutes, 1 or more.",
   "edit.error.rating": "Enter a number from 0 to 10.",
+  "match.heading": "Find on TMDB",
+  "match.file": "File: {name}",
+  "match.search": "Search",
+  "match.searching": "Searching TMDB...",
+  "match.results": "Films found on TMDB",
+  "match.nothing": "TMDB found no film. Try another title, or leave the year empty.",
+  "match.manual": "Fill in by hand",
+  "match.apply": "Use this film",
+  "match.applying": "Saving...",
 };
 
 const id: typeof en = {
@@ -376,6 +385,15 @@ const id: typeof en = {
   "edit.error.releaseYear": "Isi tahun 1888 sampai 2100.",
   "edit.error.runtime": "Isi menit bulat, minimal 1.",
   "edit.error.rating": "Isi angka 0 sampai 10.",
+  "match.heading": "Cari di TMDB",
+  "match.file": "File: {name}",
+  "match.search": "Cari",
+  "match.searching": "Mencari di TMDB...",
+  "match.results": "Film yang ditemukan di TMDB",
+  "match.nothing": "TMDB tidak menemukan film. Coba judul lain, atau kosongkan tahunnya.",
+  "match.manual": "Isi sendiri",
+  "match.apply": "Pakai film ini",
+  "match.applying": "Menyimpan...",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };

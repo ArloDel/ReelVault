@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
-type Dialog = { kind: "edit"; movieId: string } | null;
+/** edit: change the details by hand. match: pick the film on TMDB. */
+type Dialog = { kind: "edit" | "match"; movieId: string } | null;
 
 let current: Dialog = null;
 const listeners = new Set<() => void>();

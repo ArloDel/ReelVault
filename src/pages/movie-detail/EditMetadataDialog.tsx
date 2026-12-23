@@ -5,6 +5,7 @@ import { Lock } from "lucide-react";
 import { Modal } from "@/components/common/Modal";
 import { Poster } from "@/components/movie-card/Poster";
 import { Button } from "@/components/ui/button";
+import { setMovieDialog } from "@/hooks/useMovieDialog";
 import { useMovie, useMovieAction } from "@/hooks/useMovies";
 import {
   setCustomArtwork,
@@ -167,12 +168,17 @@ function EditForm({ movie, onClose }: { movie: MovieDetail; onClose: () => void 
             <p className="text-xs text-muted-foreground">{t("edit.imageHint")}</p>
           </div>
         </div>
-        <div className="flex items-center justify-end gap-2 px-6 py-4">
-          {error && (
-            <p role="alert" className="mr-auto text-sm text-destructive">
-              {errorText(error)}
-            </p>
-          )}
+        <div className="flex items-center gap-2 px-6 py-4">
+          <Button
+            variant="ghost"
+            className="-ml-2.5"
+            onClick={() => setMovieDialog({ kind: "match", movieId: movie.id })}
+          >
+            {t("match.heading")}
+          </Button>
+          <p role="alert" className="min-w-0 flex-1 text-right text-sm text-destructive">
+            {error && errorText(error)}
+          </p>
           <Button variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
