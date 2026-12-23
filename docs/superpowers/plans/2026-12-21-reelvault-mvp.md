@@ -278,9 +278,9 @@ src/
 **Files:** Create: `src-tauri/src/{tmdb,metadata,artwork,settings}.rs`. Modify: `tauri.conf.json` (asset protocol hanya untuk folder artwork)
 
 **Interfaces:**
-- Produces: `trait MetadataProvider { async fn search(&self, title: &str, year: Option<i32>) -> AppResult<Vec<Candidate>>; async fn details(&self, id: &str) -> AppResult<ProviderMovie>; }`; `struct Candidate { id, title, original_title, year, overview, poster_url }`; `fn choose(candidates: &[Candidate], title: &str, year: Option<i32>) -> MatchDecision` (`Auto(id) | Review | None`); `get_setting<T>(pool, key)`, `set_setting<T>(pool, key, value)`; command `get_settings()`, `update_setting(key, value)`, `refresh_metadata(movieId?)`, `search_candidates(movieId, title, year)`, `apply_candidate(movieId, candidateId)`, `update_movie_metadata(movieId, patch)`, `unlock_field(movieId, field)`, `set_custom_artwork(movieId, kind, path)`, `clear_artwork_cache()`; event `metadata_progress {done, total}`, `movie_updated {movieId}`.
+- Produces: `trait MetadataProvider { async fn search(&self, title: &str, year: Option<i32>) -> AppResult<Vec<Candidate>>; async fn details(&self, id: &str) -> AppResult<ProviderMovie>; }`; `struct Candidate { id, title, original_title, year, overview, poster_url }`; `fn choose(candidates: &[Candidate], title: &str, year: Option<i32>) -> MatchDecision` (`Auto(id) | Review | None`); `get_setting<T>(pool, key)`, `set_setting<T>(pool, key, value)`; command `get_settings()`, `update_setting(key, value)`, `refresh_metadata(movieId?)`, `search_candidates(title, year)`, `apply_candidate(movieId, candidateId)`, `update_movie_metadata(movieId, patch)`, `unlock_field(movieId, field)`, `set_custom_artwork(movieId, kind, path)`, `clear_artwork_cache()`; event `metadata_progress {done, total, error}`, `movie_updated {movieId}`.
 
-- [ ] Tes gagal (server HTTP palsu):
+- [x] Tes gagal (server HTTP palsu):
   - `choose`: satu hasil persis → `Auto`; dua hasil persis → `Review`; tahun beda → `Review`; tahun tidak diketahui → `Review`; kosong → `None`
   - `disabled_lookup_sends_no_request`, `missing_key_sends_no_request`
   - `request_contains_no_file_path`
@@ -289,9 +289,9 @@ src/
   - `same_tmdb_id_merges_movies_and_keeps_progress`
   - `clear_cache_keeps_custom_artwork`
   - `metadata_update_reindexes_search`
-- [ ] Buat provider TMDB (poster `w342`, backdrop `w1280`). Antrean satu per satu setelah scan. Poster ditulis ke file sementara lalu di-rename.
-- [ ] Artwork buatan user di `artwork/custom/`, maksimal 10 MB, hanya JPG, PNG, WebP.
-- [ ] API key tidak pernah ditulis ke log. Tes lulus. Commit `feat: metadata and artwork`.
+- [x] Buat provider TMDB (poster `w342`, backdrop `w1280`). Antrean satu per satu setelah scan. Poster ditulis ke file sementara lalu di-rename.
+- [x] Artwork buatan user di `artwork/custom/`, maksimal 10 MB, hanya JPG, PNG, WebP.
+- [x] API key tidak pernah ditulis ke log. Tes lulus. Commit `feat: metadata and artwork`.
 
 ### Task 11: Layar pilih hasil dan edit metadata
 

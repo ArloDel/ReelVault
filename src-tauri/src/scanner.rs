@@ -21,6 +21,7 @@ use sqlx::{SqliteConnection, SqlitePool};
 use walkdir::{DirEntry, WalkDir};
 
 use crate::{
+    db::begin_write,
     error::{AppError, AppResult},
     ffprobe::ProbeInfo,
     filename::{ParsedName, normalize_title, parse_name},
@@ -150,7 +151,7 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
         }
     }
 
-    let mut tx = ctx.pool.begin().await?;
+    let mut tx = begin_write(&ctx.pool).await?;
     for (id, found) in &revived {
         sqlx::query(
             "UPDATE media_file SET status = 'available', rel_path = ?, file_name = ? WHERE id = ?",
@@ -187,7 +188,7 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
             .collect();
         let inspected: Vec<_> = stream::iter(inspections).buffered(PROBES).collect().await;
 
-        let mut tx = ctx.pool.begin().await?;
+        let mut tx = begin_write(&ctx.pool).await?;
         for (id, found, fingerprint, moved_from, probe) in inspected {
             let path = root.join(&found.rel_path).to_string_lossy().into_owned();
             let fingerprint = match fingerprint {
@@ -273,7 +274,7 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
     .bind(folder_id)
     .fetch_all(&ctx.pool)
     .await?;
-    let mut tx = ctx.pool.begin().await?;
+    let mut tx = begin_write(&ctx.pool).await?;
     for (id, rel_path) in present {
         let unreadable = walked
             .unreadable
@@ -568,7 +569,7 @@ pub async fn relink_media(ctx: &ScanContext, media_id: &str, path: &Path) -> App
     };
     let probe = (ctx.probe)(path.to_owned()).await;
     let probe_error = probe.as_ref().err().map(ToString::to_string);
-    let mut tx = ctx.pool.begin().await?;
+    let mut tx = begin_write(&ctx.pool).await?;
     move_file(&mut tx, media_id, &folder_id, &found).await?;
     update_file(
         &mut tx,
@@ -776,13 +777,19 @@ fn film_name(rel_path: &str) -> ParsedName {
     }
 }
 
-/// Rebuilds the search entry of one film.
-pub async fn reindex_movie(conn: &mut SqliteConnection, movie_id: &str) -> AppResult<()> {
-    // The film's rowid keys its entry, so the old one is found without a full scan.
+/// Removes the search entry of one film. Call it before the film itself goes.
+pub async fn unindex_movie(conn: &mut SqliteConnection, movie_id: &str) -> AppResult<()> {
+    // The film's rowid keys its entry, so it is found without a full scan.
     sqlx::query("DELETE FROM movie_fts WHERE rowid = (SELECT rowid FROM movie WHERE id = ?)")
         .bind(movie_id)
-        .execute(&mut *conn)
+        .execute(conn)
         .await?;
+    Ok(())
+}
+
+/// Rebuilds the search entry of one film.
+pub async fn reindex_movie(conn: &mut SqliteConnection, movie_id: &str) -> AppResult<()> {
+    unindex_movie(conn, movie_id).await?;
     sqlx::query(
         "INSERT INTO movie_fts (rowid, movie_id, title, original_title, release_year, genres, directors, cast_names)
          SELECT m.rowid, m.id, m.title, m.original_title, m.release_year,
@@ -899,7 +906,7 @@ fn time_text(time: std::time::SystemTime) -> String {
     DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     time_text(std::time::SystemTime::now())
 }
 
@@ -927,7 +934,7 @@ pub mod commands {
     use super::{Running, ScanContext, ScanSummary, Scanner};
     use crate::{
         error::AppResult,
-        ffprobe,
+        ffprobe, metadata,
         volume::{WindowsVolumes, local_file},
     };
 
@@ -965,6 +972,7 @@ pub mod commands {
                 let _ = app.emit("scan_error", error);
             }
             let _ = app.emit("scan_completed", Completed { summary });
+            metadata::commands::wake(&app);
         });
     }
 

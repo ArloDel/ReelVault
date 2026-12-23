@@ -386,7 +386,7 @@ async fn mark(pool: &SqlitePool, sql: &'static str, movie_id: &str, value: bool)
     Ok(())
 }
 
-fn unknown_movie() -> AppError {
+pub(crate) fn unknown_movie() -> AppError {
     AppError::Known {
         code: "MOVIE_UNKNOWN",
         message: "This film is not in the library".into(),

@@ -215,7 +215,7 @@ export interface MovieDetail {
   tmdbId: string | null;
   matchState: "pending" | "matched" | "needs_review" | "not_found" | "manual";
   /** Fields the user edited, which metadata lookups leave alone. */
-  lockedFields: string[];
+  lockedFields: LockedField[];
   favorite: boolean;
   inWatchlist: boolean;
   hidden: boolean;
@@ -234,3 +234,62 @@ export const setWatchlist = (movieId: string, value: boolean) => call<void>("set
 export const hideMovie = (movieId: string) => call<void>("hide_movie", { movieId });
 export const unhideMovie = (movieId: string) => call<void>("unhide_movie", { movieId });
 export const listHiddenMovies = () => call<MovieCard[]>("list_hidden_movies");
+
+export interface Settings {
+  metadataEnabled: boolean;
+  /** The key itself never leaves the backend. */
+  hasTmdbKey: boolean;
+  language: "id" | "en";
+}
+
+export const getSettings = () => call<Settings>("get_settings");
+/** Null goes back to the default, or removes the key. */
+export const updateSetting = (key: "metadataEnabled" | "tmdbApiKey" | "language", value: string | boolean | null) =>
+  call<void>("update_setting", { key, value });
+
+/** A film TMDB found for a title. */
+export interface Candidate {
+  id: string;
+  title: string;
+  originalTitle: string | null;
+  year: number | null;
+  overview: string | null;
+  posterUrl: string | null;
+}
+
+/** Edits to a film. A field left out stays as it is, null empties it. Changed fields are locked. */
+export interface MoviePatch {
+  title?: string;
+  originalTitle?: string | null;
+  releaseYear?: number | null;
+  synopsis?: string | null;
+  /** Minutes. */
+  runtime?: number | null;
+  rating?: number | null;
+  genres?: string[];
+  directors?: string[];
+  cast?: string[];
+}
+
+export type LockedField = keyof MoviePatch | "poster" | "backdrop";
+
+/** Looks one film up right away, or puts the whole library in the queue. */
+export const refreshMetadata = (movieId?: string) => call<void>("refresh_metadata", { movieId: movieId ?? null });
+export const searchCandidates = (title: string, year: number | null) =>
+  call<Candidate[]>("search_candidates", { title, year });
+/** Other films that turn out to be the same one are merged into this film. */
+export const applyCandidate = (movieId: string, candidateId: string) =>
+  call<void>("apply_candidate", { movieId, candidateId });
+export const updateMovieMetadata = (movieId: string, patch: MoviePatch) =>
+  call<void>("update_movie_metadata", { movieId, patch });
+/** Lets lookups change a field again. Its TMDB value comes back soon after. */
+export const unlockField = (movieId: string, field: LockedField) => call<void>("unlock_field", { movieId, field });
+/** Copies a JPG, PNG or WebP image of at most 10 MB. */
+export const setCustomArtwork = (movieId: string, kind: "poster" | "backdrop", path: string) =>
+  call<void>("set_custom_artwork", { movieId, kind, path });
+/** Deletes downloaded images. refreshMetadata() brings them back. */
+export const clearArtworkCache = () => call<void>("clear_artwork_cache");
+
+/** The queue ended when done equals total, or when there is an error. */
+export const onMetadataProgress = on<{ done: number; total: number; error: AppError | null }>("metadata_progress");
+export const onMovieUpdated = on<{ movieId: string }>("movie_updated");

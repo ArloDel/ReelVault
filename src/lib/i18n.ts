@@ -152,6 +152,16 @@ const en = {
   "movie.short.offline": "Drive offline",
   "movie.short.missing": "File missing",
   "filter.addedHint": "Added in the last 30 days",
+  "error.METADATA_DISABLED": "Looking films up online is turned off.",
+  "error.TMDB_KEY_MISSING": "Add your TMDB API key first.",
+  "error.TMDB_KEY_INVALID": "TMDB does not accept this API key. Check it and try again.",
+  "error.TMDB_OFFLINE": "TMDB cannot be reached. Check your internet connection.",
+  "error.TMDB_BUSY": "TMDB is too busy. Try again in a few minutes.",
+  "error.TMDB_NOT_FOUND": "TMDB no longer has this film. Pick another result.",
+  "error.METADATA_INVALID": "Some details are not valid. The title cannot be empty, the year must be 1888 to 2100, and the rating 0 to 10.",
+  "error.ARTWORK_TOO_LARGE": "This image is larger than 10 MB. Pick a smaller one.",
+  "error.ARTWORK_FORMAT": "This is not a JPG, PNG or WebP image.",
+  "error.SETTING_INVALID": "This value cannot be used. Check it and try again.",
 };
 
 const id: typeof en = {
@@ -306,6 +316,16 @@ const id: typeof en = {
   "movie.short.offline": "Drive lepas",
   "movie.short.missing": "File hilang",
   "filter.addedHint": "Ditambah dalam 30 hari terakhir",
+  "error.METADATA_DISABLED": "Pencarian info film di internet sedang dimatikan.",
+  "error.TMDB_KEY_MISSING": "Isi dulu API key TMDB kamu.",
+  "error.TMDB_KEY_INVALID": "TMDB menolak API key ini. Cek lagi, lalu coba ulang.",
+  "error.TMDB_OFFLINE": "TMDB tidak bisa dihubungi. Cek koneksi internetmu.",
+  "error.TMDB_BUSY": "TMDB sedang terlalu sibuk. Coba lagi beberapa menit lagi.",
+  "error.TMDB_NOT_FOUND": "Film ini sudah tidak ada di TMDB. Pilih hasil lain.",
+  "error.METADATA_INVALID": "Ada isian yang salah. Judul tidak boleh kosong, tahun harus 1888 sampai 2100, dan rating 0 sampai 10.",
+  "error.ARTWORK_TOO_LARGE": "Gambar ini lebih dari 10 MB. Pilih yang lebih kecil.",
+  "error.ARTWORK_FORMAT": "Ini bukan gambar JPG, PNG, atau WebP.",
+  "error.SETTING_INVALID": "Nilai ini tidak bisa dipakai. Cek lagi, lalu coba ulang.",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
