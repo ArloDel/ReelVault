@@ -934,7 +934,7 @@ pub mod commands {
     use super::{Running, ScanContext, ScanSummary, Scanner};
     use crate::{
         error::AppResult,
-        ffprobe,
+        ffprobe, metadata,
         volume::{WindowsVolumes, local_file},
     };
 
@@ -972,6 +972,7 @@ pub mod commands {
                 let _ = app.emit("scan_error", error);
             }
             let _ = app.emit("scan_completed", Completed { summary });
+            metadata::commands::wake(&app);
         });
     }
 

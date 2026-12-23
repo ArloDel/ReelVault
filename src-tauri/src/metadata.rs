@@ -103,6 +103,11 @@ impl Metadata {
         })
     }
 
+    /// Runs the queue soon. Asking again while it runs starts it once more afterwards.
+    pub fn wake(&self) {
+        self.wake.notify_one();
+    }
+
     /// Ready to ask, or the reason why the app may not.
     async fn provider(&self) -> AppResult<Tmdb> {
         let settings = settings(&self.pool).await?;
@@ -596,6 +601,138 @@ impl MoviePatch {
             code: "METADATA_INVALID",
             message: problem.into(),
         })
+    }
+}
+
+/// What the window calls. It hears back through `metadata_progress` and `movie_updated`.
+pub mod commands {
+    use std::path::PathBuf;
+
+    use serde::Serialize;
+    use tauri::{AppHandle, Emitter, Manager, State};
+
+    use super::{ArtworkKind, Event, Field, Metadata, MoviePatch};
+    use crate::{error::AppResult, tmdb::Candidate, volume::local_file};
+
+    #[derive(Clone, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Updated<'a> {
+        movie_id: &'a str,
+    }
+
+    fn updated(app: &AppHandle, movie_id: &str) {
+        let _ = app.emit("movie_updated", Updated { movie_id });
+    }
+
+    /// Runs the queue each time it is woken, for as long as the app is open.
+    pub fn start(app: &AppHandle) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let metadata = app.state::<Metadata>();
+            loop {
+                metadata.wake.notified().await;
+                metadata
+                    .run_queue(|event| match event {
+                        Event::Updated(movie_id) => updated(&app, movie_id),
+                        Event::Progress(progress) => {
+                            let _ = app.emit("metadata_progress", progress);
+                        }
+                    })
+                    .await;
+            }
+        });
+    }
+
+    /// Something changed that may give the queue work: new films, a key, or the internet is back.
+    pub fn wake(app: &AppHandle) {
+        if let Some(metadata) = app.try_state::<Metadata>() {
+            metadata.wake();
+        }
+    }
+
+    /// One film right away, or the whole library through the queue.
+    #[tauri::command]
+    pub async fn refresh_metadata(
+        app: AppHandle,
+        metadata: State<'_, Metadata>,
+        movie_id: Option<String>,
+    ) -> AppResult<()> {
+        match movie_id {
+            Some(id) => {
+                metadata.look_up(&id).await?;
+                updated(&app, &id);
+            }
+            None => {
+                metadata.queue_all().await?;
+                metadata.wake();
+            }
+        }
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub async fn search_candidates(
+        metadata: State<'_, Metadata>,
+        title: String,
+        year: Option<i32>,
+    ) -> AppResult<Vec<Candidate>> {
+        metadata.search(&title, year).await
+    }
+
+    #[tauri::command]
+    pub async fn apply_candidate(
+        app: AppHandle,
+        metadata: State<'_, Metadata>,
+        movie_id: String,
+        candidate_id: String,
+    ) -> AppResult<()> {
+        metadata.apply(&movie_id, &candidate_id).await?;
+        updated(&app, &movie_id);
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub async fn update_movie_metadata(
+        app: AppHandle,
+        metadata: State<'_, Metadata>,
+        movie_id: String,
+        patch: MoviePatch,
+    ) -> AppResult<()> {
+        metadata.edit(&movie_id, patch).await?;
+        updated(&app, &movie_id);
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub async fn unlock_field(
+        app: AppHandle,
+        metadata: State<'_, Metadata>,
+        movie_id: String,
+        field: Field,
+    ) -> AppResult<()> {
+        metadata.unlock(&movie_id, field).await?;
+        updated(&app, &movie_id);
+        metadata.wake();
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub async fn set_custom_artwork(
+        app: AppHandle,
+        metadata: State<'_, Metadata>,
+        movie_id: String,
+        kind: ArtworkKind,
+        path: PathBuf,
+    ) -> AppResult<()> {
+        let source = local_file(&path)?;
+        metadata.set_artwork(&movie_id, kind, &source).await?;
+        updated(&app, &movie_id);
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub async fn clear_artwork_cache(metadata: State<'_, Metadata>) -> AppResult<()> {
+        metadata.artwork.clear_cache(&metadata.pool).await
     }
 }
 

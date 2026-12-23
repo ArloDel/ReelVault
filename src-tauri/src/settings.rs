@@ -103,10 +103,10 @@ fn windows_language() -> &'static str {
 pub mod commands {
     use serde_json::Value;
     use sqlx::SqlitePool;
-    use tauri::State;
+    use tauri::{AppHandle, State};
 
     use super::Settings;
-    use crate::error::AppResult;
+    use crate::{error::AppResult, metadata};
 
     #[tauri::command]
     pub async fn get_settings(pool: State<'_, SqlitePool>) -> AppResult<Settings> {
@@ -115,11 +115,14 @@ pub mod commands {
 
     #[tauri::command]
     pub async fn update_setting(
+        app: AppHandle,
         pool: State<'_, SqlitePool>,
         key: String,
         value: Value,
     ) -> AppResult<()> {
-        super::update(&pool, &key, value).await
+        super::update(&pool, &key, value).await?;
+        metadata::commands::wake(&app);
+        Ok(())
     }
 }
 
