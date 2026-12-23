@@ -58,7 +58,7 @@ export function MovieCard({
                     {movie.rating.toFixed(1)}
                   </span>
                 )}
-                {!available && <span className="truncate">{t(`movie.status.${movie.status}`)}</span>}
+                {!available && <span className="truncate">{t(`movie.short.${movie.status}`)}</span>}
                 <span className="ml-auto flex shrink-0 gap-1">
                   {movie.inWatchlist && <Bookmark className="size-3.5 fill-current" aria-label={t("nav.watchlist")} />}
                   {movie.favorite && <Heart className="size-3.5 fill-current" aria-label={t("nav.favorites")} />}

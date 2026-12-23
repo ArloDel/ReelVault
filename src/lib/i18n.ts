@@ -106,7 +106,7 @@ const en = {
   "filter.length.long": "Over 2h",
   "filter.favorites": "Favorites",
   "filter.watched": "Watched",
-  "filter.added": "Added in 30 days",
+  "filter.added": "New",
   "resolution.uhd": "4K",
   "resolution.fhd": "1080p",
   "resolution.hd": "720p",
@@ -149,6 +149,9 @@ const en = {
   "detail.video": "Video",
   "detail.audio": "Audio",
   "detail.modified": "Changed",
+  "movie.short.offline": "Drive offline",
+  "movie.short.missing": "File missing",
+  "filter.addedHint": "Added in the last 30 days",
 };
 
 const id: typeof en = {
@@ -257,7 +260,7 @@ const id: typeof en = {
   "filter.length.long": "Di atas 2j",
   "filter.favorites": "Favorit",
   "filter.watched": "Pernah ditonton",
-  "filter.added": "Baru 30 hari ini",
+  "filter.added": "Baru",
   "resolution.uhd": "4K",
   "resolution.fhd": "1080p",
   "resolution.hd": "720p",
@@ -300,6 +303,9 @@ const id: typeof en = {
   "detail.video": "Video",
   "detail.audio": "Audio",
   "detail.modified": "Diubah",
+  "movie.short.offline": "Drive lepas",
+  "movie.short.missing": "File hilang",
+  "filter.addedHint": "Ditambah dalam 30 hari terakhir",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };

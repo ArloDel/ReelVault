@@ -44,10 +44,11 @@ export function FilterBar({ base }: { base: MovieQuery }) {
       ))}
     </select>
   );
-  const toggle = (key: string) => (
+  const toggle = (key: string, hint?: string) => (
     <Button
       variant={params.has(key) ? "default" : "outline"}
       aria-pressed={params.has(key)}
+      title={hint}
       onClick={() => set(key, params.has(key) ? "" : "1")}
     >
       {t(`filter.${key}`)}
@@ -81,7 +82,7 @@ export function FilterBar({ base }: { base: MovieQuery }) {
         {select("resolution", t("filter.anyResolution"), RESOLUTIONS.map((r) => [r, t(`resolution.${r}`)]))}
         {!base.favorites && toggle("favorites")}
         {!base.recentlyWatched && toggle("watched")}
-        {toggle("added")}
+        {toggle("added", t("filter.addedHint"))}
         {FILTER_KEYS.some((key) => params.has(key)) && <ClearFilters />}
       </div>
     </div>
