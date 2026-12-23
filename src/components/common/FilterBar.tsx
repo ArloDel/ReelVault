@@ -12,6 +12,9 @@ const SEARCH_DELAY = 200;
 const control =
   "h-8 rounded-lg border border-input bg-input/30 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 
+/** The address as it is now. The router's copy lags a render behind, so two quick changes would lose one. */
+const currentParams = () => new URLSearchParams(window.location.search);
+
 /** Search, filters and order. All of it lives in the address. `base` is what the page already picks. */
 export function FilterBar({ base }: { base: MovieQuery }) {
   const defaultSort = base.sort ?? "title_asc";
@@ -19,14 +22,10 @@ export function FilterBar({ base }: { base: MovieQuery }) {
   const genres = useQuery({ queryKey: ["genres"], queryFn: listGenres });
 
   function set(key: string, value: string) {
-    setParams(
-      (current) => {
-        if (value) current.set(key, value);
-        else current.delete(key);
-        return current;
-      },
-      { replace: true },
-    );
+    const next = currentParams();
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
   }
 
   const select = (key: string, any: string, options: [value: string, label: string][]) => (
@@ -95,15 +94,11 @@ export function ClearFilters() {
   return (
     <Button
       variant="ghost"
-      onClick={() =>
-        setParams(
-          (current) => {
-            for (const key of FILTER_KEYS) current.delete(key);
-            return current;
-          },
-          { replace: true },
-        )
-      }
+      onClick={() => {
+        const next = currentParams();
+        for (const key of FILTER_KEYS) next.delete(key);
+        setParams(next, { replace: true });
+      }}
     >
       {t("filter.clear")}
     </Button>
