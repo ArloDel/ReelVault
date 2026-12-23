@@ -72,6 +72,8 @@ const en = {
   "nav.library": "Library",
   "library.description": "Folders ReelVault reads films from. Film files are only read, never changed.",
   "library.scanAll": "Scan all",
+  "movie.hidden": "{title} is hidden. Its file and watch history are kept.",
+  "movie.unhide": "Bring back",
 };
 
 const id: typeof en = {
@@ -146,6 +148,8 @@ const id: typeof en = {
   "nav.library": "Library",
   "library.description": "Folder tempat ReelVault membaca film. File film hanya dibaca, tidak pernah diubah.",
   "library.scanAll": "Scan semua",
+  "movie.hidden": "{title} disembunyikan. File dan riwayat tontonnya tetap ada.",
+  "movie.unhide": "Kembalikan",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };

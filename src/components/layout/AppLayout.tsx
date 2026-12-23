@@ -10,6 +10,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { NavLink, Outlet } from "react-router";
+import { HiddenNotice } from "@/components/common/HiddenNotice";
 import { ScanStatus } from "@/components/common/ScanStatus";
 import { t } from "@/lib/i18n";
 
@@ -57,6 +58,7 @@ export function AppLayout() {
         <main className="flex-1 overflow-y-auto p-8">
           <Outlet />
         </main>
+        <HiddenNotice />
         <ScanStatus />
       </div>
     </div>
