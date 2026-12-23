@@ -7,6 +7,7 @@ pub mod library;
 pub mod movies;
 pub mod scanner;
 pub mod settings;
+pub mod tmdb;
 pub mod volume;
 
 use std::path::Path;
