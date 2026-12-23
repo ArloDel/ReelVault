@@ -131,6 +131,9 @@ const en = {
   "favorites.emptyHint": "Right-click a film and choose “Add to favorites”.",
   "watched.empty": "Nothing watched yet",
   "watched.emptyHint": "Films you play show up here, the latest first.",
+  "genres.empty": "No genres yet",
+  "genres.emptyHint": "Genres come with film details. No film has any yet.",
+  "genres.loadFailed": "Genres could not be loaded",
 };
 
 const id: typeof en = {
@@ -264,6 +267,9 @@ const id: typeof en = {
   "favorites.emptyHint": "Klik kanan sebuah film, lalu pilih “Tambah ke favorit”.",
   "watched.empty": "Belum ada yang ditonton",
   "watched.emptyHint": "Film yang kamu putar muncul di sini, yang terbaru di depan.",
+  "genres.empty": "Belum ada genre",
+  "genres.emptyHint": "Genre datang bersama detail film. Belum ada film yang punya.",
+  "genres.loadFailed": "Genre tidak bisa dimuat",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };

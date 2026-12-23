@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { StartupGate } from "@/components/layout/StartupGate";
 import { t } from "@/lib/i18n";
+import { GenresPage } from "@/pages/genres/GenresPage";
 import { LibraryPage } from "@/pages/library/LibraryPage";
 import { MoviesPage } from "@/pages/movies/MoviesPage";
 import { PlayerSpike } from "@/pages/player/PlayerSpike";
@@ -44,7 +45,7 @@ export default function App() {
                 />
               }
             />
-            <Route path="genres" element={<PlaceholderPage title="nav.genres" />} />
+            <Route path="genres" element={<GenresPage />} />
             <Route
               path="watchlist"
               element={
