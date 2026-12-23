@@ -118,6 +118,7 @@ const en = {
   "sort.year_desc": "Newest release",
   "sort.rating_desc": "Highest rating",
   "sort.watched_desc": "Last watched",
+  "movies.loadFailed": "Films could not be loaded",
 };
 
 const id: typeof en = {
@@ -238,6 +239,7 @@ const id: typeof en = {
   "sort.year_desc": "Rilis terbaru",
   "sort.rating_desc": "Rating tertinggi",
   "sort.watched_desc": "Terakhir ditonton",
+  "movies.loadFailed": "Film tidak bisa dimuat",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
