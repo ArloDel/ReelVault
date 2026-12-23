@@ -2,7 +2,7 @@ use chrono::{SecondsFormat, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 
 /// What to list. Everything left out means no limit on it.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -177,6 +177,41 @@ pub async fn get_movies(pool: &SqlitePool, query: &MovieQuery) -> AppResult<Movi
         .fetch_all(pool)
         .await?;
     Ok(MoviePage { items, total })
+}
+
+pub async fn set_favorite(pool: &SqlitePool, movie_id: &str, value: bool) -> AppResult<()> {
+    mark(
+        pool,
+        "UPDATE movie SET favorited_at = iif(?2, coalesce(favorited_at, ?3), NULL) WHERE id = ?1",
+        movie_id,
+        value,
+    )
+    .await
+}
+
+pub async fn set_watchlist(pool: &SqlitePool, movie_id: &str, value: bool) -> AppResult<()> {
+    mark(pool, "UPDATE movie SET watchlisted_at = iif(?2, coalesce(watchlisted_at, ?3), NULL) WHERE id = ?1", movie_id, value).await
+}
+
+/// Runs an update that takes film, value, and the time now. Marking twice keeps the first time.
+async fn mark(pool: &SqlitePool, sql: &'static str, movie_id: &str, value: bool) -> AppResult<()> {
+    let result = sqlx::query(sql)
+        .bind(movie_id)
+        .bind(value)
+        .bind(days_ago(0))
+        .execute(pool)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(unknown_movie());
+    }
+    Ok(())
+}
+
+fn unknown_movie() -> AppError {
+    AppError::Known {
+        code: "MOVIE_UNKNOWN",
+        message: "This film is not in the library".into(),
+    }
 }
 
 fn days_ago(days: i64) -> String {
@@ -711,5 +746,33 @@ mod tests {
             sorted(Sort::WatchedDesc).await,
             ["Beta", "alpha", "Empty", "Gamma"]
         );
+    }
+
+    #[tokio::test]
+    async fn favorite_and_watchlist_can_be_set_and_cleared() {
+        let pool = films(&["Dune"]).await;
+        let flags = async || {
+            let card = only(&pool).await;
+            (card.favorite, card.in_watchlist)
+        };
+        assert_eq!(flags().await, (false, false));
+        set_favorite(&pool, "Dune", true).await.unwrap();
+        assert_eq!(flags().await, (true, false));
+        set_watchlist(&pool, "Dune", true).await.unwrap();
+        set_favorite(&pool, "Dune", false).await.unwrap();
+        assert_eq!(flags().await, (false, true));
+        set_watchlist(&pool, "Dune", false).await.unwrap();
+        assert_eq!(flags().await, (false, false));
+    }
+
+    #[tokio::test]
+    async fn marking_an_unknown_film_is_an_error() {
+        let pool = library().await;
+        for result in [
+            set_favorite(&pool, "nope", true).await,
+            set_watchlist(&pool, "nope", true).await,
+        ] {
+            assert_eq!(result.unwrap_err().code(), "MOVIE_UNKNOWN");
+        }
     }
 }
