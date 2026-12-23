@@ -27,11 +27,13 @@ chrono = { version = "0.4.46", default-features = false, features = ["clock", "s
 uuid = { version = "1.29.3", features = ["v4"] }
 regex = "1.13.2"
 unicode-normalization = "0.1.26"
-tokio = { version = "1.55.0", features = ["process", "time"] }
+tokio = { version = "1.55.0", features = ["process", "sync", "time"] }
 walkdir = "2"
 blake3 = "1.8.9"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 tauri-plugin-dialog = "2"
+# Windows does the TLS, so the build needs no C or assembler tools.
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "native-tls", "query", "system-proxy"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
