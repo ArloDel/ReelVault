@@ -29,7 +29,7 @@ export interface LibraryFolder {
   /** Current path, or the last known one while the drive is away. */
   path: string;
   /** offline: the drive is away. missing: the drive is here, the folder is not. */
-  status: "available" | "offline" | "missing";
+  status: FileStatus;
   isEnabled: boolean;
   lastScannedAt: string | null;
   excluded: ExcludedFolder[];
@@ -101,7 +101,7 @@ export const databaseStatus = () => call<Startup>("database_status");
 export interface ProblemFile {
   id: string;
   relPath: string;
-  status: "available" | "offline" | "missing";
+  status: FileStatus;
   /** Set when FFprobe could not read the file. */
   probeError: string | null;
   movieTitle: string;
@@ -109,3 +109,126 @@ export interface ProblemFile {
 
 /** Files of one folder that are missing or could not be read, by path. */
 export const listProblemFiles = (folderId: string) => call<ProblemFile[]>("list_problem_files", { folderId });
+
+export type FileStatus = "available" | "offline" | "missing";
+export type Resolution = "sd" | "hd" | "fhd" | "uhd";
+export type MovieSort =
+  | "title_asc"
+  | "title_desc"
+  | "added_desc"
+  | "added_asc"
+  | "year_desc"
+  | "rating_desc"
+  | "watched_desc";
+
+/** What to list. Filters combine with AND; anything left out does not limit the result. */
+export interface MovieQuery {
+  /** Every word must match the start of a word in title, year, genre, director or cast. */
+  text?: string;
+  /** Films with at least one of these genres. */
+  genreIds?: string[];
+  yearMin?: number;
+  yearMax?: number;
+  ratingMin?: number;
+  /** Minutes. */
+  runtimeMin?: number;
+  runtimeMax?: number;
+  resolution?: Resolution;
+  favorites?: boolean;
+  watchlist?: boolean;
+  /** Played at least once, however long ago. */
+  recentlyWatched?: boolean;
+  /** Added in the last 30 days. */
+  recentlyAdded?: boolean;
+  /** Default: title_asc. */
+  sort?: MovieSort;
+  /** Default: every film. */
+  limit?: number;
+  offset?: number;
+}
+
+export interface MovieCard {
+  id: string;
+  title: string;
+  releaseYear: number | null;
+  rating: number | null;
+  posterPath: string | null;
+  /** Of the best file: available, else offline, else missing. */
+  status: FileStatus;
+  /** Of the file watched last. Null when the film was never played. */
+  positionSec: number | null;
+  durationSec: number | null;
+  completed: boolean;
+  favorite: boolean;
+  inWatchlist: boolean;
+}
+
+export interface MoviePage {
+  items: MovieCard[];
+  /** All matches, not only this page. */
+  total: number;
+}
+
+export interface Genre {
+  id: string;
+  name: string;
+}
+
+export interface MovieFile {
+  id: string;
+  folderId: string;
+  /** Current place, or the last known one while the drive is away. */
+  path: string;
+  fileName: string;
+  fileSize: number;
+  modifiedAt: string;
+  container: string | null;
+  durationSec: number | null;
+  width: number | null;
+  height: number | null;
+  videoCodec: string | null;
+  audioCodec: string | null;
+  status: FileStatus;
+  probeError: string | null;
+  /** Null when this file was never played. */
+  positionSec: number | null;
+  completed: boolean;
+  lastWatchedAt: string | null;
+}
+
+export interface MovieDetail {
+  id: string;
+  title: string;
+  originalTitle: string | null;
+  releaseYear: number | null;
+  synopsis: string | null;
+  /** Minutes. */
+  runtime: number | null;
+  rating: number | null;
+  genres: Genre[];
+  directors: string[];
+  cast: string[];
+  posterPath: string | null;
+  backdropPath: string | null;
+  tmdbId: string | null;
+  matchState: "pending" | "matched" | "needs_review" | "not_found" | "manual";
+  /** Fields the user edited, which metadata lookups leave alone. */
+  lockedFields: string[];
+  favorite: boolean;
+  inWatchlist: boolean;
+  hidden: boolean;
+  addedAt: string;
+  /** Playable files first, then the sharpest. */
+  files: MovieFile[];
+}
+
+export const getMovies = (query: MovieQuery) => call<MoviePage>("get_movies", { query });
+export const getMovieDetail = (movieId: string) => call<MovieDetail>("get_movie_detail", { movieId });
+/** Genres that have a film to show, by name. */
+export const listGenres = () => call<(Genre & { movieCount: number })[]>("list_genres");
+export const setFavorite = (movieId: string, value: boolean) => call<void>("set_favorite", { movieId, value });
+export const setWatchlist = (movieId: string, value: boolean) => call<void>("set_watchlist", { movieId, value });
+/** Takes a film out of every list. Its files and history stay. */
+export const hideMovie = (movieId: string) => call<void>("hide_movie", { movieId });
+export const unhideMovie = (movieId: string) => call<void>("unhide_movie", { movieId });
+export const listHiddenMovies = () => call<MovieCard[]>("list_hidden_movies");
