@@ -189,6 +189,29 @@ async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<
     Ok(MoviePage { items, total })
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct GenreCount {
+    pub id: String,
+    pub name: String,
+    pub movie_count: i64,
+}
+
+/// Genres that have a film to show, by name.
+pub async fn list_genres(pool: &SqlitePool) -> AppResult<Vec<GenreCount>> {
+    Ok(sqlx::query_as(
+        "SELECT g.id, g.name, count(*) AS movie_count
+         FROM genre g JOIN movie_genre mg ON mg.genre_id = g.id JOIN movie m ON m.id = mg.movie_id
+         WHERE m.hidden_at IS NULL AND EXISTS (
+            SELECT 1 FROM media_file f JOIN library_folder lf ON lf.id = f.library_folder_id
+            WHERE f.movie_id = m.id AND lf.removed_at IS NULL
+         )
+         GROUP BY g.id ORDER BY g.name",
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
 pub async fn set_favorite(pool: &SqlitePool, movie_id: &str, value: bool) -> AppResult<()> {
     mark(
         pool,
@@ -815,5 +838,28 @@ mod tests {
             set_hidden(&pool, "nope", true).await.unwrap_err().code(),
             "MOVIE_UNKNOWN"
         );
+    }
+
+    #[tokio::test]
+    async fn genres_count_only_films_that_are_shown() {
+        let pool = films(&["A", "B", "Hidden"]).await;
+        film(&pool, "Removed", None).await;
+        file(&pool, "r", "Removed", "gone", "available").await;
+        run(
+            &pool,
+            "UPDATE movie SET hidden_at = '2026-01-01T00:00:00.000Z' WHERE id = 'Hidden';
+             INSERT INTO genre (id, name) VALUES ('g1', 'Drama'), ('g2', 'crime'), ('g3', 'Horror'), ('g4', 'Western');
+             INSERT INTO movie_genre (movie_id, genre_id) VALUES
+                ('A', 'g1'), ('B', 'g1'), ('A', 'g2'), ('Hidden', 'g1'), ('Hidden', 'g3'), ('Removed', 'g4')",
+        )
+        .await;
+        // Two files of one film are still one film.
+        file(&pool, "a2", "A", "f", "available").await;
+        let genres = list_genres(&pool).await.unwrap();
+        let genres: Vec<_> = genres
+            .iter()
+            .map(|g| (g.name.as_str(), g.movie_count))
+            .collect();
+        assert_eq!(genres, [("crime", 1), ("Drama", 2)]);
     }
 }
