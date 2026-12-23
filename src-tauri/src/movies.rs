@@ -1,3 +1,4 @@
+use chrono::{SecondsFormat, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
@@ -9,9 +10,34 @@ use crate::error::AppResult;
 pub struct MovieQuery {
     /// Words to find in title, year, genre, director, and cast. Every word must match.
     pub text: String,
+    /// Films with at least one of these genres.
+    pub genre_ids: Vec<String>,
+    pub year_min: Option<i64>,
+    pub year_max: Option<i64>,
+    pub rating_min: Option<f64>,
+    /// Minutes.
+    pub runtime_min: Option<i64>,
+    pub runtime_max: Option<i64>,
+    pub resolution: Option<Resolution>,
+    pub favorites: bool,
+    pub watchlist: bool,
+    /// Films played at least once, however long ago.
+    pub recently_watched: bool,
+    /// Films added in the last 30 days.
+    pub recently_added: bool,
     /// `None` returns every film.
     pub limit: Option<i64>,
     pub offset: i64,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(rename_all = "lowercase")]
+pub enum Resolution {
+    Sd,
+    Hd,
+    Fhd,
+    Uhd,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
@@ -57,19 +83,56 @@ macro_rules! matching_films {
              )
              WHERE m.hidden_at IS NULL
                 AND EXISTS (SELECT 1 FROM live f WHERE f.movie_id = m.id)
-                AND (?1 IS NULL OR m.rowid IN (SELECT rowid FROM movie_fts WHERE movie_fts MATCH ?1)) ",
+                AND (?1 IS NULL OR m.rowid IN (SELECT rowid FROM movie_fts WHERE movie_fts MATCH ?1))
+                AND (?2 = '[]' OR EXISTS (
+                    SELECT 1 FROM movie_genre mg
+                    WHERE mg.movie_id = m.id AND mg.genre_id IN (SELECT value FROM json_each(?2))
+                ))
+                AND (?3 IS NULL OR m.release_year >= ?3)
+                AND (?4 IS NULL OR m.release_year <= ?4)
+                AND (?5 IS NULL OR m.rating >= ?5)
+                AND (?6 IS NULL OR m.runtime >= ?6)
+                AND (?7 IS NULL OR m.runtime <= ?7)
+                -- By the long side too: films are often stored without their black bars.
+                AND (?8 IS NULL OR ?8 IN (
+                    SELECT CASE
+                        WHEN max(f.width, f.height) >= 3200 OR min(f.width, f.height) >= 1800 THEN 'uhd'
+                        WHEN max(f.width, f.height) >= 1800 OR min(f.width, f.height) >= 1000 THEN 'fhd'
+                        WHEN max(f.width, f.height) >= 1200 OR min(f.width, f.height) >= 700 THEN 'hd'
+                        ELSE 'sd' END
+                    FROM live f WHERE f.movie_id = m.id AND f.width > 0 AND f.height > 0
+                ))
+                AND (NOT ?9 OR m.favorited_at IS NOT NULL)
+                AND (NOT ?10 OR m.watchlisted_at IS NOT NULL)
+                AND (NOT ?11 OR p.media_file_id IS NOT NULL)
+                AND (?12 IS NULL OR m.created_at >= ?12) ",
             $rest
         )
     };
 }
 
+/// Fills `?1` to `?12` of `matching_films!`.
+macro_rules! bind_filters {
+    ($sql:expr, $query:expr) => {
+        $sql.bind(search_words(&$query.text))
+            .bind(serde_json::json!($query.genre_ids).to_string())
+            .bind($query.year_min)
+            .bind($query.year_max)
+            .bind($query.rating_min)
+            .bind($query.runtime_min)
+            .bind($query.runtime_max)
+            .bind($query.resolution)
+            .bind($query.favorites)
+            .bind($query.watchlist)
+            .bind($query.recently_watched)
+            .bind($query.recently_added.then(|| days_ago(30)))
+    };
+}
+
 pub async fn get_movies(pool: &SqlitePool, query: &MovieQuery) -> AppResult<MoviePage> {
-    let words = search_words(&query.text);
-    let total = sqlx::query_scalar(matching_films!("SELECT count(*)", ""))
-        .bind(&words)
-        .fetch_one(pool)
-        .await?;
-    let items = sqlx::query_as(matching_films!(
+    let count = sqlx::query_scalar(matching_films!("SELECT count(*)", ""));
+    let total = bind_filters!(count, query).fetch_one(pool).await?;
+    let page = sqlx::query_as(matching_films!(
         "SELECT m.id, m.title, m.release_year, m.rating, m.poster_path,
             (SELECT f.status FROM live f WHERE f.movie_id = m.id
              ORDER BY CASE f.status WHEN 'available' THEN 0 WHEN 'offline' THEN 1 ELSE 2 END LIMIT 1) AS status,
@@ -78,15 +141,19 @@ pub async fn get_movies(pool: &SqlitePool, query: &MovieQuery) -> AppResult<Movi
             coalesce(p.completed, 0) AS completed,
             m.favorited_at IS NOT NULL AS favorite,
             m.watchlisted_at IS NOT NULL AS in_watchlist",
-        "ORDER BY m.title COLLATE NOCASE, m.release_year, m.id LIMIT ?2 OFFSET ?3"
-    ))
-    .bind(&words)
-    // SQLite reads a negative limit as none.
-    .bind(query.limit.unwrap_or(-1))
-    .bind(query.offset)
-    .fetch_all(pool)
-    .await?;
+        "ORDER BY m.title COLLATE NOCASE, m.release_year, m.id LIMIT ?13 OFFSET ?14"
+    ));
+    let items = bind_filters!(page, query)
+        // SQLite reads a negative limit as none.
+        .bind(query.limit.unwrap_or(-1))
+        .bind(query.offset)
+        .fetch_all(pool)
+        .await?;
     Ok(MoviePage { items, total })
+}
+
+fn days_ago(days: i64) -> String {
+    (Utc::now() - TimeDelta::days(days)).to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 /// Each word becomes a quoted prefix, so nothing the user types is read as FTS5 syntax.
@@ -340,5 +407,204 @@ mod tests {
         }
         // Nothing to look for yet, so nothing is filtered out while the user types.
         assert_eq!(search(&pool, "\"").await.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn range_filters_include_their_ends_and_skip_unknown_values() {
+        let pool = films(&["A", "B", "C", "Unknown"]).await;
+        run(
+            &pool,
+            "UPDATE movie SET release_year = 1990, rating = 6.0, runtime = 90 WHERE id = 'A';
+             UPDATE movie SET release_year = 2000, rating = 7.5, runtime = 120 WHERE id = 'B';
+             UPDATE movie SET release_year = 2010, rating = 9.0, runtime = 150 WHERE id = 'C'",
+        )
+        .await;
+        let all = MovieQuery::default;
+        let cases = [
+            (
+                MovieQuery {
+                    year_min: Some(2000),
+                    ..all()
+                },
+                "BC",
+            ),
+            (
+                MovieQuery {
+                    year_max: Some(2000),
+                    ..all()
+                },
+                "AB",
+            ),
+            (
+                MovieQuery {
+                    rating_min: Some(7.5),
+                    ..all()
+                },
+                "BC",
+            ),
+            (
+                MovieQuery {
+                    runtime_min: Some(120),
+                    ..all()
+                },
+                "BC",
+            ),
+            (
+                MovieQuery {
+                    runtime_max: Some(120),
+                    ..all()
+                },
+                "AB",
+            ),
+        ];
+        for (query, expected) in cases {
+            let label = format!("{query:?}");
+            assert_eq!(list(&pool, query).await.concat(), expected, "{label}");
+        }
+    }
+
+    #[tokio::test]
+    async fn resolution_ignores_black_bars_that_were_cut_off() {
+        let sizes = [
+            ("Dvd", 720, 576, Resolution::Sd),
+            ("Wide 720p", 1280, 534, Resolution::Hd),
+            ("Wide 1080p", 1920, 800, Resolution::Fhd),
+            ("Square 1080p", 1440, 1080, Resolution::Fhd),
+            ("Upright 1080p", 1080, 1920, Resolution::Fhd),
+            ("Wide 4K", 3840, 1600, Resolution::Uhd),
+        ];
+        let pool = films(&["Not probed"]).await;
+        for (title, width, height, _) in sizes {
+            film(&pool, title, None).await;
+            file(&pool, title, title, "f", "available").await;
+            sqlx::query("UPDATE media_file SET width = ?, height = ? WHERE id = ?")
+                .bind(width)
+                .bind(height)
+                .bind(title)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for (title, _, _, resolution) in sizes {
+            let found = list(
+                &pool,
+                MovieQuery {
+                    resolution: Some(resolution),
+                    ..MovieQuery::default()
+                },
+            )
+            .await;
+            assert!(found.contains(&title.to_owned()), "{title}: {found:?}");
+            assert_eq!(
+                found.len(),
+                if matches!(resolution, Resolution::Fhd) {
+                    3
+                } else {
+                    1
+                }
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn genre_filter_takes_any_of_the_genres() {
+        let pool = films(&["A", "B", "C"]).await;
+        run(
+            &pool,
+            "INSERT INTO genre (id, name) VALUES ('g1', 'Drama'), ('g2', 'Crime'), ('g3', 'Horror');
+             INSERT INTO movie_genre (movie_id, genre_id) VALUES ('A', 'g1'), ('A', 'g2'), ('B', 'g2'), ('C', 'g3')",
+        )
+        .await;
+        let genres = |ids: &[&str]| MovieQuery {
+            genre_ids: ids.iter().map(|id| id.to_string()).collect(),
+            ..MovieQuery::default()
+        };
+        assert_eq!(list(&pool, genres(&["g1"])).await, ["A"]);
+        assert_eq!(list(&pool, genres(&["g1", "g2"])).await, ["A", "B"]);
+    }
+
+    #[tokio::test]
+    async fn recently_added_means_last_30_days() {
+        let pool = films(&["New", "Old"]).await;
+        for (title, days) in [("New", 29), ("Old", 31)] {
+            sqlx::query("UPDATE movie SET created_at = ? WHERE id = ?")
+                .bind(days_ago(days))
+                .bind(title)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let query = MovieQuery {
+            recently_added: true,
+            ..MovieQuery::default()
+        };
+        assert_eq!(list(&pool, query).await, ["New"]);
+    }
+
+    #[tokio::test]
+    async fn filters_combine_with_and() {
+        let pool = films(&["Dune", "Dune Two", "Heat"]).await;
+        run(
+            &pool,
+            "UPDATE movie SET favorited_at = '2026-01-01T00:00:00.000Z' WHERE id IN ('Dune', 'Heat');
+             UPDATE movie SET watchlisted_at = '2026-01-01T00:00:00.000Z' WHERE id IN ('Dune Two', 'Heat');
+             INSERT INTO watch_progress (media_file_id, position_sec, last_watched_at)
+                VALUES ('Dune', 60, '2020-01-01T00:00:00.000Z'), ('Dune Two', 60, '2020-01-01T00:00:00.000Z')",
+        )
+        .await;
+        let all = MovieQuery::default;
+        let dune = || "dune".to_owned();
+        let cases: [(MovieQuery, &[&str]); 6] = [
+            (
+                MovieQuery {
+                    favorites: true,
+                    ..all()
+                },
+                &["Dune", "Heat"],
+            ),
+            (
+                MovieQuery {
+                    watchlist: true,
+                    ..all()
+                },
+                &["Dune Two", "Heat"],
+            ),
+            (
+                MovieQuery {
+                    recently_watched: true,
+                    ..all()
+                },
+                &["Dune", "Dune Two"],
+            ),
+            (
+                MovieQuery {
+                    text: dune(),
+                    favorites: true,
+                    ..all()
+                },
+                &["Dune"],
+            ),
+            (
+                MovieQuery {
+                    favorites: true,
+                    watchlist: true,
+                    ..all()
+                },
+                &["Heat"],
+            ),
+            (
+                MovieQuery {
+                    text: dune(),
+                    favorites: true,
+                    watchlist: true,
+                    ..all()
+                },
+                &[],
+            ),
+        ];
+        for (query, expected) in cases {
+            let label = format!("{query:?}");
+            assert_eq!(list(&pool, query).await, expected, "{label}");
+        }
     }
 }
