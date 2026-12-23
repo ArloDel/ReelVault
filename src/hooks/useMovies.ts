@@ -1,0 +1,26 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { getMovies, type AppError, type MoviePage, type MovieQuery } from "@/lib/api";
+import { useScan } from "./useScan";
+
+/** Every film that matches. The old list stays on screen until the new one is here. */
+// ponytail: loads the whole list at once, about 0.3 s for 10,000 films in a debug build. Ask for pages if that grows.
+export function useMovies(query: MovieQuery) {
+  const scan = useScan();
+  return useQuery<MoviePage, AppError>({
+    queryKey: ["movies", query],
+    queryFn: () => getMovies(query),
+    placeholderData: keepPreviousData,
+    // Films show up while a first scan is still going.
+    refetchInterval: scan.running ? 5000 : false,
+  });
+}
+
+/** Runs a step that changes films, then refreshes every place that shows them. */
+export function useMovieAction() {
+  const queryClient = useQueryClient();
+  return useMutation<unknown, AppError, () => Promise<unknown>>({
+    mutationFn: (step) => step(),
+    onSettled: () =>
+      Promise.all(["movies", "movie", "genres"].map((key) => queryClient.invalidateQueries({ queryKey: [key] }))),
+  });
+}
