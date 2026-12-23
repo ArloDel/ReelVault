@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { SearchX } from "lucide-react";
+import { CircleCheck, SearchX } from "lucide-react";
 import { useSearchParams } from "react-router";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ClearFilters, FilterBar } from "@/components/common/FilterBar";
@@ -8,6 +8,7 @@ import { useMovies } from "@/hooks/useMovies";
 import type { MovieQuery } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { FILTER_KEYS, toMovieQuery } from "@/lib/movieFilters";
+import { NeedsReview } from "./NeedsReview";
 
 /** A searchable wall of films: all of them, or the part that `base` picks, such as the watchlist. */
 export function MoviesPage({
@@ -36,12 +37,17 @@ export function MoviesPage({
             {t(total === 1 ? "movies.one" : "movies.count", { count: total })}
           </p>
         )}
+        <NeedsReview base={base} />
       </header>
       <FilterBar base={base} />
       <MovieGrid
         query={query}
         empty={
-          FILTER_KEYS.some((key) => params.has(key)) ? (
+          FILTER_KEYS.filter((key) => params.has(key)).join() === "review" ? (
+            <EmptyState icon={CircleCheck} title={t("review.empty")} description={t("review.emptyHint")}>
+              <ClearFilters />
+            </EmptyState>
+          ) : FILTER_KEYS.some((key) => params.has(key)) ? (
             <EmptyState icon={SearchX} title={t("movies.noMatch")} description={t("movies.noMatchHint")}>
               <ClearFilters />
             </EmptyState>

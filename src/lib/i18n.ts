@@ -205,6 +205,9 @@ const en = {
   "notice.not_found.action": "Search again",
   "notice.no_key": "Posters and details need your own TMDB API key.",
   "notice.no_key.action": "Enter the key",
+  "review.button": "To check: {count}",
+  "review.empty": "Nothing left to check",
+  "review.emptyHint": "Films that TMDB is not sure about show up here.",
 };
 
 const id: typeof en = {
@@ -412,6 +415,9 @@ const id: typeof en = {
   "notice.not_found.action": "Cari lagi",
   "notice.no_key": "Poster dan info film butuh API key TMDB milikmu.",
   "notice.no_key.action": "Isi key",
+  "review.button": "Perlu dicek: {count}",
+  "review.empty": "Semua sudah dicek",
+  "review.emptyHint": "Film yang belum pasti di TMDB muncul di sini.",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
