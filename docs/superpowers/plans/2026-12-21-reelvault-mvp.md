@@ -301,12 +301,12 @@ src/
 
 **Interfaces:** Consumes: command Task 10.
 
-- [ ] Tes gagal: validasi form: judul kosong ditolak, tahun di luar 1888–2100 ditolak, rating di luar 0–10 ditolak.
-- [ ] Buat MatchDialog: cari ulang dengan judul dan tahun lain, pilih hasil, atau isi manual.
-- [ ] Buat EditMetadataDialog: semua field PRD 4.4, ganti poster dan backdrop, tanda kunci per field dengan tombol buka kunci.
-- [ ] Buat daftar "Perlu dicek" dengan jumlah di halaman Movies. Tambah "Edit metadata" ke context menu.
+- [x] Tes gagal: validasi form: judul kosong ditolak, tahun di luar 1888–2100 ditolak, rating di luar 0–10 ditolak.
+- [x] Buat MatchDialog: cari ulang dengan judul dan tahun lain, pilih hasil, atau isi manual.
+- [x] Buat EditMetadataDialog: semua field PRD 4.4, ganti poster dan backdrop, tanda kunci per field dengan tombol buka kunci.
+- [x] Buat daftar "Perlu dicek" dengan jumlah di halaman Movies. Tambah "Edit metadata" ke context menu.
 - [ ] Cek nyata: user mengisi API key sendiri lewat layar sementara di dialog. Poster muncul, lalu tetap tampil saat internet mati.
-- [ ] Tes lulus. Commit `feat: metadata editing`.
+- [x] Tes lulus. Commit `feat: metadata editing`.
 
 ### Task 12: Progres dan persiapan putar
 
