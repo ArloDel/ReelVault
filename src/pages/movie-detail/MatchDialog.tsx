@@ -9,6 +9,9 @@ import { applyCandidate, searchCandidates, type AppError, type Candidate, type M
 import { errorText, t } from "@/lib/i18n";
 import { fieldError, toPatch } from "@/lib/metadataForm";
 import { inputClass } from "./EditMetadataDialog";
+import { TmdbKeyForm } from "./TmdbKeyForm";
+
+const KEY_ERRORS = ["TMDB_KEY_MISSING", "TMDB_KEY_INVALID"];
 
 /** Finds the film on TMDB, with another title or year if needed, and lets the user pick the right one. */
 export function MatchDialog({ movieId, onClose }: { movieId: string; onClose: () => void }) {
@@ -99,6 +102,8 @@ function Match({ movie, onClose }: { movie: MovieDetail; onClose: () => void }) 
           <p role="status" className="p-6 text-sm text-muted-foreground">
             {t("match.searching")}
           </p>
+        ) : found.error && KEY_ERRORS.includes(found.error.code) ? (
+          <TmdbKeyForm problem={errorText(found.error)} onSaved={() => void found.refetch()} />
         ) : found.error ? (
           <p role="alert" className="p-6 text-sm text-destructive">
             {errorText(found.error)}

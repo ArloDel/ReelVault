@@ -196,6 +196,9 @@ const en = {
   "match.manual": "Fill in by hand",
   "match.apply": "Use this film",
   "match.applying": "Saving...",
+  "key.label": "TMDB API key",
+  "key.save": "Save key",
+  "key.hint": "Get one for free at themoviedb.org: sign in, open Settings, then API. The key stays on this computer.",
 };
 
 const id: typeof en = {
@@ -394,6 +397,9 @@ const id: typeof en = {
   "match.manual": "Isi sendiri",
   "match.apply": "Pakai film ini",
   "match.applying": "Menyimpan...",
+  "key.label": "API key TMDB",
+  "key.save": "Simpan key",
+  "key.hint": "Gratis di themoviedb.org: masuk, buka Settings, lalu API. Key hanya disimpan di komputer ini.",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
