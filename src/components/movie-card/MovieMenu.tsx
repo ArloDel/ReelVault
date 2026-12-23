@@ -1,7 +1,8 @@
 import type { ReactElement } from "react";
 import { ContextMenu } from "@base-ui/react/context-menu";
-import { Bookmark, EyeOff, Heart, RefreshCw } from "lucide-react";
+import { Bookmark, EyeOff, Heart, Pencil, RefreshCw } from "lucide-react";
 import { setLastHidden } from "@/hooks/useHiddenMovie";
+import { setMovieDialog } from "@/hooks/useMovieDialog";
 import type { useMovieAction } from "@/hooks/useMovies";
 import { useScan } from "@/hooks/useScan";
 import {
@@ -44,6 +45,10 @@ export function MovieMenu({
               {t(inWatchlist ? "movie.unwatchlist" : "movie.watchlist")}
             </ContextMenu.Item>
             <ContextMenu.Separator className="-mx-1 my-1 h-px bg-border" />
+            <ContextMenu.Item className={item} onClick={() => setMovieDialog({ kind: "edit", movieId: id })}>
+              <Pencil aria-hidden />
+              {t("edit.heading")}
+            </ContextMenu.Item>
             <ContextMenu.Item
               className={item}
               disabled={scan.running}
