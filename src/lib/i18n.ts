@@ -119,6 +119,18 @@ const en = {
   "sort.rating_desc": "Highest rating",
   "sort.watched_desc": "Last watched",
   "movies.loadFailed": "Films could not be loaded",
+  "movies.count": "{count} films",
+  "movies.one": "{count} film",
+  "movies.noMatch": "No film matches",
+  "movies.noMatchHint": "Try fewer words or clear a filter.",
+  "movies.empty": "No films yet",
+  "movies.emptyHint": "Films appear here once a folder has been scanned.",
+  "watchlist.empty": "Your watchlist is empty",
+  "watchlist.emptyHint": "Right-click a film and choose “Add to watchlist”.",
+  "favorites.empty": "No favorites yet",
+  "favorites.emptyHint": "Right-click a film and choose “Add to favorites”.",
+  "watched.empty": "Nothing watched yet",
+  "watched.emptyHint": "Films you play show up here, the latest first.",
 };
 
 const id: typeof en = {
@@ -240,6 +252,18 @@ const id: typeof en = {
   "sort.rating_desc": "Rating tertinggi",
   "sort.watched_desc": "Terakhir ditonton",
   "movies.loadFailed": "Film tidak bisa dimuat",
+  "movies.count": "{count} film",
+  "movies.one": "{count} film",
+  "movies.noMatch": "Tidak ada film yang cocok",
+  "movies.noMatchHint": "Coba kata yang lebih sedikit, atau hapus filter.",
+  "movies.empty": "Belum ada film",
+  "movies.emptyHint": "Film muncul di sini setelah foldernya di-scan.",
+  "watchlist.empty": "Daftar tonton masih kosong",
+  "watchlist.emptyHint": "Klik kanan sebuah film, lalu pilih “Tambah ke daftar tonton”.",
+  "favorites.empty": "Belum ada favorit",
+  "favorites.emptyHint": "Klik kanan sebuah film, lalu pilih “Tambah ke favorit”.",
+  "watched.empty": "Belum ada yang ditonton",
+  "watched.emptyHint": "Film yang kamu putar muncul di sini, yang terbaru di depan.",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };

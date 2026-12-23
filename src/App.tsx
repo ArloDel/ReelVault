@@ -1,12 +1,14 @@
+import { Bookmark, Film, Heart, History } from "lucide-react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { StartupGate } from "@/components/layout/StartupGate";
 import { t } from "@/lib/i18n";
 import { LibraryPage } from "@/pages/library/LibraryPage";
+import { MoviesPage } from "@/pages/movies/MoviesPage";
 import { PlayerSpike } from "@/pages/player/PlayerSpike";
 import { WelcomeGate } from "@/pages/welcome/Welcome";
 
-// ponytail: one stand-in for every page. Tasks 7, 9, 14 and 15 replace each use with the real page.
+// ponytail: one stand-in for every page. Tasks 14 and 15 replace each use with the real page.
 function PlaceholderPage({ title }: { title: string }) {
   return (
     <>
@@ -30,11 +32,58 @@ export default function App() {
             }
           >
             <Route index element={<PlaceholderPage title="nav.home" />} />
-            <Route path="movies" element={<PlaceholderPage title="nav.movies" />} />
+            <Route
+              path="movies"
+              element={
+                <MoviesPage
+                  key="movies"
+                  title="nav.movies"
+                  icon={Film}
+                  emptyTitle="movies.empty"
+                  emptyText="movies.emptyHint"
+                />
+              }
+            />
             <Route path="genres" element={<PlaceholderPage title="nav.genres" />} />
-            <Route path="watchlist" element={<PlaceholderPage title="nav.watchlist" />} />
-            <Route path="favorites" element={<PlaceholderPage title="nav.favorites" />} />
-            <Route path="recently-watched" element={<PlaceholderPage title="nav.recentlyWatched" />} />
+            <Route
+              path="watchlist"
+              element={
+                <MoviesPage
+                  key="watchlist"
+                  title="nav.watchlist"
+                  base={{ watchlist: true }}
+                  icon={Bookmark}
+                  emptyTitle="watchlist.empty"
+                  emptyText="watchlist.emptyHint"
+                />
+              }
+            />
+            <Route
+              path="favorites"
+              element={
+                <MoviesPage
+                  key="favorites"
+                  title="nav.favorites"
+                  base={{ favorites: true }}
+                  icon={Heart}
+                  emptyTitle="favorites.empty"
+                  emptyText="favorites.emptyHint"
+                />
+              }
+            />
+            <Route
+              path="recently-watched"
+              element={
+                <MoviesPage
+                  key="recently-watched"
+                  title="nav.recentlyWatched"
+                  base={{ recentlyWatched: true, sort: "watched_desc" }}
+                  icon={History}
+                  emptyTitle="watched.empty"
+                  emptyText="watched.emptyHint"
+                />
+              }
+            />
             <Route path="library" element={<LibraryPage />} />
             <Route path="settings" element={<PlaceholderPage title="nav.settings" />} />
             <Route path="*" element={<Navigate to="/" replace />} />
