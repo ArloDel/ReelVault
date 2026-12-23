@@ -1,0 +1,168 @@
+import { useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { ArrowLeft, Bookmark, Heart, Play, RotateCcw, Star } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router";
+import { ErrorState } from "@/components/common/ErrorState";
+import { Poster } from "@/components/movie-card/Poster";
+import { Button } from "@/components/ui/button";
+import { useMovieAction } from "@/hooks/useMovies";
+import { getMovieDetail, setFavorite, setWatchlist, type AppError, type MovieDetail } from "@/lib/api";
+import { formatClock, formatRuntime } from "@/lib/format";
+import { errorText, t } from "@/lib/i18n";
+import { FileList } from "./FileList";
+
+export function MovieDetailPage() {
+  const { movieId = "" } = useParams();
+  const navigate = useNavigate();
+  const movie = useQuery<MovieDetail, AppError>({
+    queryKey: ["movie", movieId],
+    queryFn: () => getMovieDetail(movieId),
+    retry: (count, error) => error.code !== "MOVIE_UNKNOWN" && count < 3,
+  });
+
+  return (
+    <div className="relative isolate mx-auto max-w-5xl">
+      <Button
+        variant="ghost"
+        className="-ml-2.5"
+        // Opened from nowhere, such as a start page: go to the films instead of out of the app.
+        onClick={() => void (window.history.state?.idx > 0 ? navigate(-1) : navigate("/movies"))}
+      >
+        <ArrowLeft aria-hidden />
+        {t("common.back")}
+      </Button>
+      {movie.data && <Detail key={movie.data.id} movie={movie.data} />}
+      {movie.isError && (
+        <ErrorState title={t("detail.loadFailed")} description={errorText(movie.error)}>
+          <Button variant="outline" onClick={() => void movie.refetch()}>
+            {t("common.retry")}
+          </Button>
+        </ErrorState>
+      )}
+    </div>
+  );
+}
+
+function Detail({ movie }: { movie: MovieDetail }) {
+  const action = useMovieAction();
+  // The file watched last goes on, as Resume does. Otherwise the first one: playable and sharpest.
+  const watched = movie.files
+    .filter((file) => file.lastWatchedAt)
+    .sort((a, b) => b.lastWatchedAt!.localeCompare(a.lastWatchedAt!))[0];
+  const [picked, setPicked] = useState<string>();
+  const file = movie.files.find((f) => f.id === picked) ?? watched ?? movie.files[0];
+  const resumeAt = file?.positionSec && !file.completed ? file.positionSec : null;
+
+  return (
+    <article>
+      {movie.backdropPath && (
+        <img
+          src={convertFileSrc(movie.backdropPath)}
+          alt=""
+          className="absolute inset-x-0 -top-8 -z-10 h-96 w-full mask-b-from-20% object-cover opacity-40"
+          onError={(e) => (e.currentTarget.hidden = true)}
+        />
+      )}
+      <div className="mt-6 flex gap-10">
+        <Poster path={movie.posterPath} title={movie.title} year={movie.releaseYear} className="w-60 shrink-0 self-start" />
+        <div className="min-w-0 flex-1">
+          <h1 className="text-4xl leading-tight font-semibold tracking-tight text-balance break-words">{movie.title}</h1>
+          {movie.originalTitle && movie.originalTitle !== movie.title && (
+            <p className="mt-1 text-lg text-muted-foreground">{movie.originalTitle}</p>
+          )}
+          <p className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-muted-foreground tabular-nums">
+            {movie.releaseYear && <span>{movie.releaseYear}</span>}
+            {movie.runtime !== null && <span>{formatRuntime(movie.runtime)}</span>}
+            {movie.rating !== null && (
+              <span className="flex items-center gap-1.5">
+                <Star className="size-3.5 fill-current" aria-hidden />
+                <span className="sr-only">{t("movie.rating")}</span>
+                {movie.rating.toFixed(1)}
+              </span>
+            )}
+          </p>
+          {movie.genres.length > 0 && (
+            <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1">
+              {movie.genres.map((genre) => (
+                <li key={genre.id}>
+                  <Link
+                    to={`/movies?genre=${encodeURIComponent(genre.id)}`}
+                    className="rounded-sm underline decoration-muted-foreground/50 underline-offset-4 outline-none hover:decoration-current focus-visible:ring-3 focus-visible:ring-ring"
+                  >
+                    {genre.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="mt-6 flex flex-wrap gap-2">
+            {/* ponytail: Task 13 brings the player and turns these two on. */}
+            {resumeAt !== null && (
+              <Button size="lg" className="px-4" disabled>
+                <Play className="fill-current" aria-hidden />
+                {t("detail.resume", { time: formatClock(resumeAt) })}
+              </Button>
+            )}
+            <Button size="lg" className="px-4" variant={resumeAt !== null ? "outline" : "default"} disabled>
+              {resumeAt !== null ? <RotateCcw aria-hidden /> : <Play className="fill-current" aria-hidden />}
+              {t(resumeAt !== null ? "detail.playFromStart" : "detail.play")}
+            </Button>
+            <Toggle
+              on={movie.inWatchlist}
+              icon={<Bookmark className={movie.inWatchlist ? "fill-current" : ""} aria-hidden />}
+              label={t("nav.watchlist")}
+              onClick={() => action.mutate(() => setWatchlist(movie.id, !movie.inWatchlist))}
+            />
+            <Toggle
+              on={movie.favorite}
+              icon={<Heart className={movie.favorite ? "fill-current" : ""} aria-hidden />}
+              label={t("nav.favorites")}
+              onClick={() => action.mutate(() => setFavorite(movie.id, !movie.favorite))}
+            />
+          </div>
+          {action.error && (
+            <p role="alert" className="mt-3 text-sm text-destructive">
+              {errorText(action.error)}
+            </p>
+          )}
+
+          {movie.synopsis && <p className="mt-6 max-w-prose leading-relaxed select-text">{movie.synopsis}</p>}
+          <dl className="mt-6 max-w-prose space-y-3 text-sm">
+            <People label={t("detail.director")} names={movie.directors} />
+            <People label={t("detail.cast")} names={movie.cast} />
+          </dl>
+        </div>
+      </div>
+
+      {file && (
+        <section className="mt-12">
+          <h2 className="text-lg font-semibold tracking-tight">{t("detail.file")}</h2>
+          <div className="mt-3">
+            <FileList files={movie.files} selected={file.id} onSelect={setPicked} />
+          </div>
+        </section>
+      )}
+    </article>
+  );
+}
+
+function Toggle({ on, icon, label, onClick }: { on: boolean; icon: ReactNode; label: string; onClick: () => void }) {
+  return (
+    <Button size="lg" variant="outline" className="px-3" aria-pressed={on} onClick={onClick}>
+      {icon}
+      {label}
+    </Button>
+  );
+}
+
+function People({ label, names }: { label: string; names: string[] }) {
+  if (names.length === 0) return null;
+  return (
+    <div>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 select-text">{names.join(", ")}</dd>
+    </div>
+  );
+}

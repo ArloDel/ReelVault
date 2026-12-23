@@ -134,6 +134,21 @@ const en = {
   "genres.empty": "No genres yet",
   "genres.emptyHint": "Genres come with film details. No film has any yet.",
   "genres.loadFailed": "Genres could not be loaded",
+  "common.back": "Back",
+  "detail.loadFailed": "This film could not be shown",
+  "detail.play": "Play",
+  "detail.playFromStart": "Play from the start",
+  "detail.resume": "Resume at {time}",
+  "detail.director": "Director",
+  "detail.cast": "Cast",
+  "detail.file": "File",
+  "detail.pickFile": "This film has more than one file. Pick the one to play.",
+  "detail.length": "Length",
+  "detail.size": "Size",
+  "detail.container": "Container",
+  "detail.video": "Video",
+  "detail.audio": "Audio",
+  "detail.modified": "Changed",
 };
 
 const id: typeof en = {
@@ -270,6 +285,21 @@ const id: typeof en = {
   "genres.empty": "Belum ada genre",
   "genres.emptyHint": "Genre datang bersama detail film. Belum ada film yang punya.",
   "genres.loadFailed": "Genre tidak bisa dimuat",
+  "common.back": "Kembali",
+  "detail.loadFailed": "Film ini tidak bisa ditampilkan",
+  "detail.play": "Putar",
+  "detail.playFromStart": "Putar dari awal",
+  "detail.resume": "Lanjutkan dari {time}",
+  "detail.director": "Sutradara",
+  "detail.cast": "Pemeran",
+  "detail.file": "File",
+  "detail.pickFile": "Film ini punya lebih dari satu file. Pilih yang mau diputar.",
+  "detail.length": "Durasi",
+  "detail.size": "Ukuran",
+  "detail.container": "Format",
+  "detail.video": "Video",
+  "detail.audio": "Audio",
+  "detail.modified": "Diubah",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };

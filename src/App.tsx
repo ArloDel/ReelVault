@@ -5,6 +5,7 @@ import { StartupGate } from "@/components/layout/StartupGate";
 import { t } from "@/lib/i18n";
 import { GenresPage } from "@/pages/genres/GenresPage";
 import { LibraryPage } from "@/pages/library/LibraryPage";
+import { MovieDetailPage } from "@/pages/movie-detail/MovieDetailPage";
 import { MoviesPage } from "@/pages/movies/MoviesPage";
 import { PlayerSpike } from "@/pages/player/PlayerSpike";
 import { WelcomeGate } from "@/pages/welcome/Welcome";
@@ -45,6 +46,7 @@ export default function App() {
                 />
               }
             />
+            <Route path="movies/:movieId" element={<MovieDetailPage />} />
             <Route path="genres" element={<GenresPage />} />
             <Route
               path="watchlist"
