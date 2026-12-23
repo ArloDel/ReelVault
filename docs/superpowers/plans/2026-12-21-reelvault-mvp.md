@@ -305,7 +305,7 @@ src/
 - [x] Buat MatchDialog: cari ulang dengan judul dan tahun lain, pilih hasil, atau isi manual.
 - [x] Buat EditMetadataDialog: semua field PRD 4.4, ganti poster dan backdrop, tanda kunci per field dengan tombol buka kunci.
 - [x] Buat daftar "Perlu dicek" dengan jumlah di halaman Movies. Tambah "Edit metadata" ke context menu.
-- [ ] Cek nyata: user mengisi API key sendiri lewat layar sementara di dialog. Poster muncul, lalu tetap tampil saat internet mati.
+- [x] Cek nyata: user mengisi API key sendiri lewat layar sementara di dialog. Poster muncul, lalu tetap tampil saat internet mati.
 - [x] Tes lulus. Commit `feat: metadata editing`.
 
 ### Task 12: Progres dan persiapan putar
