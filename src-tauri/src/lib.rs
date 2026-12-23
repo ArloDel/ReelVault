@@ -6,6 +6,7 @@ pub mod filename;
 pub mod library;
 pub mod movies;
 pub mod scanner;
+pub mod settings;
 pub mod volume;
 
 use std::path::Path;
@@ -64,6 +65,8 @@ pub fn run() {
             movies::commands::hide_movie,
             movies::commands::unhide_movie,
             movies::commands::list_hidden_movies,
+            settings::commands::get_settings,
+            settings::commands::update_setting,
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
