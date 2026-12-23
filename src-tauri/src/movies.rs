@@ -7,6 +7,8 @@ use crate::error::AppResult;
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MovieQuery {
+    /// Words to find in title, year, genre, director, and cast. Every word must match.
+    pub text: String,
     /// `None` returns every film.
     pub limit: Option<i64>,
     pub offset: i64,
@@ -54,14 +56,17 @@ macro_rules! matching_films {
                 WHERE f.movie_id = m.id ORDER BY w.last_watched_at DESC LIMIT 1
              )
              WHERE m.hidden_at IS NULL
-                AND EXISTS (SELECT 1 FROM live f WHERE f.movie_id = m.id) ",
+                AND EXISTS (SELECT 1 FROM live f WHERE f.movie_id = m.id)
+                AND (?1 IS NULL OR m.rowid IN (SELECT rowid FROM movie_fts WHERE movie_fts MATCH ?1)) ",
             $rest
         )
     };
 }
 
 pub async fn get_movies(pool: &SqlitePool, query: &MovieQuery) -> AppResult<MoviePage> {
+    let words = search_words(&query.text);
     let total = sqlx::query_scalar(matching_films!("SELECT count(*)", ""))
+        .bind(&words)
         .fetch_one(pool)
         .await?;
     let items = sqlx::query_as(matching_films!(
@@ -73,8 +78,9 @@ pub async fn get_movies(pool: &SqlitePool, query: &MovieQuery) -> AppResult<Movi
             coalesce(p.completed, 0) AS completed,
             m.favorited_at IS NOT NULL AS favorite,
             m.watchlisted_at IS NOT NULL AS in_watchlist",
-        "ORDER BY m.title COLLATE NOCASE, m.release_year, m.id LIMIT ?1 OFFSET ?2"
+        "ORDER BY m.title COLLATE NOCASE, m.release_year, m.id LIMIT ?2 OFFSET ?3"
     ))
+    .bind(&words)
     // SQLite reads a negative limit as none.
     .bind(query.limit.unwrap_or(-1))
     .bind(query.offset)
@@ -83,10 +89,21 @@ pub async fn get_movies(pool: &SqlitePool, query: &MovieQuery) -> AppResult<Movi
     Ok(MoviePage { items, total })
 }
 
+/// Each word becomes a quoted prefix, so nothing the user types is read as FTS5 syntax.
+/// `None` when there is nothing to look for, e.g. a lone `"`.
+fn search_words(text: &str) -> Option<String> {
+    let words: Vec<_> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| word.contains(char::is_alphanumeric))
+        .map(|word| format!("\"{}\"*", word.replace('"', "\"\"")))
+        .collect();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::test_pool;
+    use crate::{db::test_pool, scanner::reindex_movie};
 
     async fn run(pool: &SqlitePool, sql: &'static str) {
         sqlx::raw_sql(sql).execute(pool).await.unwrap();
@@ -105,6 +122,29 @@ mod tests {
         pool
     }
 
+    async fn list(pool: &SqlitePool, query: MovieQuery) -> Vec<String> {
+        let page = get_movies(pool, &query).await.unwrap();
+        assert_eq!(page.total, page.items.len() as i64);
+        page.items.into_iter().map(|m| m.id).collect()
+    }
+
+    async fn search(pool: &SqlitePool, text: &str) -> Vec<String> {
+        let text = text.to_owned();
+        list(
+            pool,
+            MovieQuery {
+                text,
+                ..MovieQuery::default()
+            },
+        )
+        .await
+    }
+
+    async fn index(pool: &SqlitePool, movie: &str) {
+        let mut conn = pool.acquire().await.unwrap();
+        reindex_movie(&mut conn, movie).await.unwrap();
+    }
+
     /// A film whose id is its title, without a file.
     async fn film(pool: &SqlitePool, title: &str, year: Option<i64>) {
         sqlx::query("INSERT INTO movie (id, title, release_year, created_at, updated_at) VALUES (?1, ?1, ?2, '2020-01-01T00:00:00.000Z', '')")
@@ -113,6 +153,7 @@ mod tests {
             .execute(pool)
             .await
             .unwrap();
+        index(pool, title).await;
     }
 
     /// A file whose id and path are `id`.
@@ -189,7 +230,11 @@ mod tests {
     async fn page_keeps_the_total() {
         let pool = films(&["C", "A", "B"]).await;
         let page = |limit, offset| {
-            let query = MovieQuery { limit, offset };
+            let query = MovieQuery {
+                limit,
+                offset,
+                ..MovieQuery::default()
+            };
             let pool = &pool;
             async move {
                 let page = get_movies(pool, &query).await.unwrap();
@@ -231,5 +276,69 @@ mod tests {
             (card.position_sec, card.duration_sec, card.completed),
             (Some(5900), Some(6100), true)
         );
+    }
+
+    #[tokio::test]
+    async fn search_matches_title_year_genre_director_cast() {
+        let pool = films(&["Heat"]).await;
+        run(
+            &pool,
+            r#"INSERT INTO movie (id, title, original_title, release_year, directors_json, cast_json, created_at, updated_at)
+                VALUES ('d', 'Dune', 'Dune: Part One', 2021, '["Denis Villeneuve"]', '["Zendaya"]', '', '');
+               INSERT INTO genre (id, name) VALUES ('g', 'Science Fiction');
+               INSERT INTO movie_genre (movie_id, genre_id) VALUES ('d', 'g')"#,
+        )
+        .await;
+        index(&pool, "d").await;
+        file(&pool, "d", "d", "f", "available").await;
+        for text in [
+            "dune",
+            "PART one",
+            "2021",
+            "fiction",
+            "Villeneuve",
+            "zendaya",
+            "zendaya 2021 dune",
+        ] {
+            assert_eq!(search(&pool, text).await, ["d"], "{text}");
+        }
+        // Every word has to match.
+        assert!(search(&pool, "dune 1995").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_matches_word_prefix() {
+        let pool = films(&["Interstellar", "Amélie"]).await;
+        assert_eq!(search(&pool, "inter").await, ["Interstellar"]);
+        assert_eq!(search(&pool, "amel").await, ["Amélie"]);
+        assert!(search(&pool, "stellar").await.is_empty());
+        assert_eq!(search(&pool, "  ").await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn search_special_characters_do_not_error() {
+        let pool = films(&[
+            "Spider-Man",
+            "Schindler's List",
+            "Say \"Yes\"",
+            "Pride AND Prejudice",
+        ])
+        .await;
+        assert_eq!(search(&pool, "spider-man").await, ["Spider-Man"]);
+        assert_eq!(search(&pool, "spider - man").await, ["Spider-Man"]);
+        assert_eq!(search(&pool, "schindler's").await, ["Schindler's List"]);
+        assert_eq!(search(&pool, "\"yes\"").await, ["Say \"Yes\""]);
+        assert_eq!(
+            search(&pool, "pride AND prej").await,
+            ["Pride AND Prejudice"]
+        );
+        for text in [
+            "\"", "*", "-", "'", "AND", "OR", "NOT", "NEAR(", "title:", "(", "^", "a\0b", "%",
+            "\"\"\"",
+        ] {
+            search(&pool, text).await;
+        }
+        // Nothing to look for yet, so nothing is filtered out while the user types.
+        assert_eq!(search(&pool, "\"").await.len(), 4);
     }
 }
