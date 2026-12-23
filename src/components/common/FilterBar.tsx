@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
-import { listGenres, type MovieSort } from "@/lib/api";
+import { listGenres, type MovieQuery } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { DECADES, FILTER_KEYS, LENGTHS, RATINGS, RESOLUTIONS, SORTS } from "@/lib/movieFilters";
 
@@ -12,8 +12,9 @@ const SEARCH_DELAY = 200;
 const control =
   "h-8 rounded-lg border border-input bg-input/30 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 
-/** Search, filters and order. All of it lives in the address. */
-export function FilterBar({ defaultSort = "title_asc" }: { defaultSort?: MovieSort }) {
+/** Search, filters and order. All of it lives in the address. `base` is what the page already picks. */
+export function FilterBar({ base }: { base: MovieQuery }) {
+  const defaultSort = base.sort ?? "title_asc";
   const [params, setParams] = useSearchParams();
   const genres = useQuery({ queryKey: ["genres"], queryFn: listGenres });
 
@@ -78,8 +79,8 @@ export function FilterBar({ defaultSort = "title_asc" }: { defaultSort?: MovieSo
         {select("rating", t("filter.anyRating"), RATINGS.map((r) => [String(r), t("filter.ratingFrom", { rating: r })]))}
         {select("length", t("filter.anyLength"), Object.keys(LENGTHS).map((l) => [l, t(`filter.length.${l}`)]))}
         {select("resolution", t("filter.anyResolution"), RESOLUTIONS.map((r) => [r, t(`resolution.${r}`)]))}
-        {toggle("favorites")}
-        {toggle("watched")}
+        {!base.favorites && toggle("favorites")}
+        {!base.recentlyWatched && toggle("watched")}
         {toggle("added")}
         {FILTER_KEYS.some((key) => params.has(key)) && <ClearFilters />}
       </div>

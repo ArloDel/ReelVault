@@ -37,7 +37,7 @@ export function MoviesPage({
           </p>
         )}
       </header>
-      <FilterBar defaultSort={base.sort} />
+      <FilterBar base={base} />
       <MovieGrid
         query={query}
         empty={
