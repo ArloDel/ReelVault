@@ -403,6 +403,56 @@ fn search_words(text: &str) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
+pub mod commands {
+    use sqlx::SqlitePool;
+    use tauri::State;
+
+    use super::{GenreCount, MovieCard, MovieDetail, MoviePage, MovieQuery};
+    use crate::{error::AppResult, volume::WindowsVolumes};
+
+    type Pool<'a> = State<'a, SqlitePool>;
+
+    #[tauri::command]
+    pub async fn get_movies(pool: Pool<'_>, query: MovieQuery) -> AppResult<MoviePage> {
+        super::get_movies(&pool, &query).await
+    }
+
+    #[tauri::command]
+    pub async fn get_movie_detail(pool: Pool<'_>, movie_id: String) -> AppResult<MovieDetail> {
+        super::get_detail(&pool, &WindowsVolumes, &movie_id).await
+    }
+
+    #[tauri::command]
+    pub async fn list_genres(pool: Pool<'_>) -> AppResult<Vec<GenreCount>> {
+        super::list_genres(&pool).await
+    }
+
+    #[tauri::command]
+    pub async fn set_favorite(pool: Pool<'_>, movie_id: String, value: bool) -> AppResult<()> {
+        super::set_favorite(&pool, &movie_id, value).await
+    }
+
+    #[tauri::command]
+    pub async fn set_watchlist(pool: Pool<'_>, movie_id: String, value: bool) -> AppResult<()> {
+        super::set_watchlist(&pool, &movie_id, value).await
+    }
+
+    #[tauri::command]
+    pub async fn hide_movie(pool: Pool<'_>, movie_id: String) -> AppResult<()> {
+        super::set_hidden(&pool, &movie_id, true).await
+    }
+
+    #[tauri::command]
+    pub async fn unhide_movie(pool: Pool<'_>, movie_id: String) -> AppResult<()> {
+        super::set_hidden(&pool, &movie_id, false).await
+    }
+
+    #[tauri::command]
+    pub async fn list_hidden_movies(pool: Pool<'_>) -> AppResult<Vec<MovieCard>> {
+        super::list_hidden(&pool).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1081,5 +1131,22 @@ mod tests {
         );
         // The drive is away.
         assert_eq!(path(FakeVolumes(vec![])).await, "E:\\Movies\\Dune.mkv");
+    }
+
+    #[test]
+    fn query_reads_what_the_window_sends() {
+        let query: MovieQuery = serde_json::from_str(
+            r#"{ "text": "dune", "genreIds": ["g"], "yearMin": 2000, "ratingMin": 7, "resolution": "uhd",
+                "recentlyWatched": true, "sort": "watched_desc", "limit": 20 }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (query.year_min, query.rating_min, query.limit),
+            (Some(2000), Some(7.0), Some(20))
+        );
+        assert!(matches!(query.resolution, Some(Resolution::Uhd)));
+        assert!(matches!(query.sort, Sort::WatchedDesc));
+        assert!(query.recently_watched && !query.favorites);
+        assert!(serde_json::from_str::<MovieQuery>("{}").is_ok());
     }
 }
