@@ -1,3 +1,4 @@
+pub mod artwork;
 pub mod backup;
 pub mod db;
 pub mod error;
