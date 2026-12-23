@@ -60,7 +60,7 @@ function Detail({ movie }: { movie: MovieDetail }) {
         <img
           src={convertFileSrc(movie.backdropPath)}
           alt=""
-          className="absolute inset-x-0 -top-8 -z-10 h-96 w-full mask-b-from-20% object-cover opacity-40"
+          className="absolute -inset-x-8 -top-8 -z-10 h-96 w-[calc(100%+4rem)] max-w-none mask-x-from-85% mask-b-from-20% object-cover opacity-40"
           onError={(e) => (e.currentTarget.hidden = true)}
         />
       )}
