@@ -3,7 +3,7 @@ use serde::{Serialize, Serializer, ser::SerializeStruct};
 pub type AppResult<T> = Result<T, AppError>;
 
 /// Every command error reaches the UI as `{ code, message }`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum AppError {
     /// A case the UI knows how to explain, e.g. `DRIVE_OFFLINE`.
     Known {
