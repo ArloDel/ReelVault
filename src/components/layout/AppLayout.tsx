@@ -30,7 +30,7 @@ function NavItem({ to, icon: Icon, label }: { to: string; icon: LucideIcon; labe
 
 export function AppLayout() {
   return (
-    <div className="flex h-full">
+    <div className="flex h-full dark:scheme-dark">
       <nav
         aria-label={t("nav.main")}
         className="flex w-56 shrink-0 flex-col overflow-y-auto border-r bg-sidebar p-3"
