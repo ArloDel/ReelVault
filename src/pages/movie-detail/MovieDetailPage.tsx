@@ -1,13 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { ArrowLeft, Bookmark, Heart, Play, RotateCcw, Star } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ErrorState } from "@/components/common/ErrorState";
 import { Poster } from "@/components/movie-card/Poster";
 import { Button } from "@/components/ui/button";
-import { useMovieAction } from "@/hooks/useMovies";
-import { getMovieDetail, setFavorite, setWatchlist, type AppError, type MovieDetail } from "@/lib/api";
+import { useMovie, useMovieAction } from "@/hooks/useMovies";
+import { setFavorite, setWatchlist, type MovieDetail } from "@/lib/api";
 import { formatClock, formatRuntime } from "@/lib/format";
 import { errorText, t } from "@/lib/i18n";
 import { FileList } from "./FileList";
@@ -15,11 +14,7 @@ import { FileList } from "./FileList";
 export function MovieDetailPage() {
   const { movieId = "" } = useParams();
   const navigate = useNavigate();
-  const movie = useQuery<MovieDetail, AppError>({
-    queryKey: ["movie", movieId],
-    queryFn: () => getMovieDetail(movieId),
-    retry: (count, error) => error.code !== "MOVIE_UNKNOWN" && count < 3,
-  });
+  const movie = useMovie(movieId);
 
   return (
     <div className="relative isolate mx-auto max-w-5xl">
