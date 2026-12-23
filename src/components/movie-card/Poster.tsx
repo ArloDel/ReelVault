@@ -16,6 +16,7 @@ export function Poster({
   year,
   className,
 }: {
+  /** A saved image, or the address of one on TMDB. */
   path: string | null;
   title: string;
   year: number | null;
@@ -27,7 +28,8 @@ export function Poster({
     return (
       <div className={cn(frame, "bg-muted")}>
         <img
-          src={convertFileSrc(path)}
+          src={path.startsWith("https:") ? path : convertFileSrc(path)}
+          referrerPolicy="no-referrer"
           alt=""
           loading="lazy"
           decoding="async"
