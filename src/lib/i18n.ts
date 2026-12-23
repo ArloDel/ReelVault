@@ -74,6 +74,16 @@ const en = {
   "library.scanAll": "Scan all",
   "movie.hidden": "{title} is hidden. Its file and watch history are kept.",
   "movie.unhide": "Bring back",
+  "movie.favorite": "Add to favorites",
+  "movie.unfavorite": "Remove from favorites",
+  "movie.watchlist": "Add to watchlist",
+  "movie.unwatchlist": "Remove from watchlist",
+  "movie.rescan": "Scan its folder again",
+  "movie.hide": "Hide from library",
+  "movie.playTitle": "Play {title}",
+  "movie.rating": "Rating",
+  "movie.status.offline": "Drive not connected",
+  "movie.status.missing": "File not found",
 };
 
 const id: typeof en = {
@@ -150,6 +160,16 @@ const id: typeof en = {
   "library.scanAll": "Scan semua",
   "movie.hidden": "{title} disembunyikan. File dan riwayat tontonnya tetap ada.",
   "movie.unhide": "Kembalikan",
+  "movie.favorite": "Tambah ke favorit",
+  "movie.unfavorite": "Hapus dari favorit",
+  "movie.watchlist": "Tambah ke daftar tonton",
+  "movie.unwatchlist": "Hapus dari daftar tonton",
+  "movie.rescan": "Scan ulang foldernya",
+  "movie.hide": "Sembunyikan dari library",
+  "movie.playTitle": "Putar {title}",
+  "movie.rating": "Rating",
+  "movie.status.offline": "Drive tidak tersambung",
+  "movie.status.missing": "File tidak ditemukan",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
