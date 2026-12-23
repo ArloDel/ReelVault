@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import { useRef, type ReactElement } from "react";
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { Bookmark, EyeOff, Heart, Pencil, RefreshCw } from "lucide-react";
 import { setLastHidden } from "@/hooks/useHiddenMovie";
@@ -29,9 +29,16 @@ export function MovieMenu({
   children: ReactElement;
 }) {
   const scan = useScan();
+  const edit = useRef(false);
   const { id, favorite, inWatchlist } = movie;
   return (
-    <ContextMenu.Root>
+    <ContextMenu.Root
+      // Only once the menu is gone and the card has focus again, so the dialog can give it back.
+      onOpenChangeComplete={(open) => {
+        if (!open && edit.current) setMovieDialog({ kind: "edit", movieId: id });
+        edit.current = false;
+      }}
+    >
       <ContextMenu.Trigger render={children} />
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="z-50 outline-none">
@@ -45,7 +52,7 @@ export function MovieMenu({
               {t(inWatchlist ? "movie.unwatchlist" : "movie.watchlist")}
             </ContextMenu.Item>
             <ContextMenu.Separator className="-mx-1 my-1 h-px bg-border" />
-            <ContextMenu.Item className={item} onClick={() => setMovieDialog({ kind: "edit", movieId: id })}>
+            <ContextMenu.Item className={item} onClick={() => (edit.current = true)}>
               <Pencil aria-hidden />
               {t("edit.heading")}
             </ContextMenu.Item>
