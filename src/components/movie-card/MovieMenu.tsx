@@ -1,0 +1,77 @@
+import type { ReactElement } from "react";
+import { ContextMenu } from "@base-ui/react/context-menu";
+import { Bookmark, EyeOff, Heart, RefreshCw } from "lucide-react";
+import { setLastHidden } from "@/hooks/useHiddenMovie";
+import type { useMovieAction } from "@/hooks/useMovies";
+import { useScan } from "@/hooks/useScan";
+import {
+  getMovieDetail,
+  hideMovie,
+  scanLibrary,
+  setFavorite,
+  setWatchlist,
+  type MovieCard as Movie,
+} from "@/lib/api";
+import { t } from "@/lib/i18n";
+
+const item =
+  "flex cursor-default items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm outline-none select-none data-disabled:opacity-50 data-highlighted:bg-accent data-highlighted:text-accent-foreground [&_svg]:size-4 [&_svg]:text-muted-foreground";
+
+/** What can be done with a film, on right click, the menu key or Shift+F10. `children` is what opens it. */
+export function MovieMenu({
+  movie,
+  action,
+  children,
+}: {
+  movie: Movie;
+  action: ReturnType<typeof useMovieAction>;
+  children: ReactElement;
+}) {
+  const scan = useScan();
+  const { id, favorite, inWatchlist } = movie;
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger render={children} />
+      <ContextMenu.Portal>
+        <ContextMenu.Positioner className="z-50 outline-none">
+          <ContextMenu.Popup className="min-w-52 rounded-lg border bg-popover p-1 text-popover-foreground shadow-xl outline-none">
+            <ContextMenu.Item className={item} onClick={() => action.mutate(() => setFavorite(id, !favorite))}>
+              <Heart aria-hidden />
+              {t(favorite ? "movie.unfavorite" : "movie.favorite")}
+            </ContextMenu.Item>
+            <ContextMenu.Item className={item} onClick={() => action.mutate(() => setWatchlist(id, !inWatchlist))}>
+              <Bookmark aria-hidden />
+              {t(inWatchlist ? "movie.unwatchlist" : "movie.watchlist")}
+            </ContextMenu.Item>
+            <ContextMenu.Separator className="-mx-1 my-1 h-px bg-border" />
+            <ContextMenu.Item
+              className={item}
+              disabled={scan.running}
+              onClick={() =>
+                action.mutate(async () => {
+                  const { files } = await getMovieDetail(id);
+                  if (files.length > 0) await scanLibrary(files[0].folderId);
+                })
+              }
+            >
+              <RefreshCw aria-hidden />
+              {t("movie.rescan")}
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              className={item}
+              onClick={() =>
+                action.mutate(async () => {
+                  await hideMovie(id);
+                  setLastHidden(movie);
+                })
+              }
+            >
+              <EyeOff aria-hidden />
+              {t("movie.hide")}
+            </ContextMenu.Item>
+          </ContextMenu.Popup>
+        </ContextMenu.Positioner>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+  );
+}

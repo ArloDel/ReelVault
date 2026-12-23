@@ -265,11 +265,11 @@ src/
 - Consumes: `getMovies`, `getMovieDetail`, `listGenres`, `setFavorite`, `setWatchlist`.
 - Produces: `<MovieCard movie onPlay>`, `<MovieGrid query>`, `formatRuntime(minutes: number | null): string`, `formatSize(bytes: number): string`.
 
-- [ ] Tes gagal: `formatRuntime(169)` = `"2j 49m"` (`id`) dan `"2h 49m"` (`en`), `null` = `""`; `formatSize(1610612736)` = `"1.5 GB"`.
-- [ ] Buat MovieCard: poster atau kotak berjudul, tahun, rating, status tidak tersedia, hover dengan tombol Play, context menu (favorite, sembunyikan, rescan folder).
-- [ ] Buat grid virtual, search (tunda 200 ms), filter, sort. Filter disimpan di URL, jadi tombol Back mengembalikan keadaan.
-- [ ] Buat halaman detail sesuai PRD 4.5, plus pilihan file bila lebih dari satu. Play dan Resume masih mati sampai Task 13.
-- [ ] Cek: semua bisa dipakai dengan keyboard, fokus terlihat. Tes lulus. Commit `feat: movie screens`.
+- [x] Tes gagal: `formatRuntime(169)` = `"2j 49m"` (`id`) dan `"2h 49m"` (`en`), `null` = `""`; `formatSize(1610612736)` = `"1.5 GB"`.
+- [x] Buat MovieCard: poster atau kotak berjudul, tahun, rating, status tidak tersedia, hover dengan tombol Play, context menu (favorite, sembunyikan, rescan folder).
+- [x] Buat grid virtual, search (tunda 200 ms), filter, sort. Filter disimpan di URL, jadi tombol Back mengembalikan keadaan.
+- [x] Buat halaman detail sesuai PRD 4.5, plus pilihan file bila lebih dari satu. Play dan Resume masih mati sampai Task 13.
+- [x] Cek: semua bisa dipakai dengan keyboard, fokus terlihat. Tes lulus. Commit `feat: movie screens`.
 
 ### Task 10: TMDB dan cache poster
 

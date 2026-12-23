@@ -66,6 +66,8 @@ pub struct MovieCard {
     pub id: String,
     pub title: String,
     pub release_year: Option<i64>,
+    /// Minutes.
+    pub runtime: Option<i64>,
     pub rating: Option<f64>,
     pub poster_path: Option<String>,
     /// Of the best file: `available`, else `offline`, else `missing`.
@@ -163,7 +165,7 @@ async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<
     let count = sqlx::query_scalar(matching_films!("SELECT count(*)", ""));
     let total = bind_filters!(count, query, hidden).fetch_one(pool).await?;
     let page = sqlx::query_as(matching_films!(
-        "SELECT m.id, m.title, m.release_year, m.rating, m.poster_path,
+        "SELECT m.id, m.title, m.release_year, m.runtime, m.rating, m.poster_path,
             (SELECT f.status FROM live f WHERE f.movie_id = m.id
              ORDER BY CASE f.status WHEN 'available' THEN 0 WHEN 'offline' THEN 1 ELSE 2 END LIMIT 1) AS status,
             p.position_sec,
@@ -555,6 +557,8 @@ mod tests {
         let card = only(&pool).await;
         assert_eq!(card.status, "available");
         assert_eq!(card.release_year, Some(2021));
+        run(&pool, "UPDATE movie SET runtime = 155").await;
+        assert_eq!(only(&pool).await.runtime, Some(155));
     }
 
     #[tokio::test]

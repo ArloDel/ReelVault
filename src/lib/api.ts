@@ -151,6 +151,8 @@ export interface MovieCard {
   id: string;
   title: string;
   releaseYear: number | null;
+  /** Minutes. */
+  runtime: number | null;
   rating: number | null;
   posterPath: string | null;
   /** Of the best file: available, else offline, else missing. */
