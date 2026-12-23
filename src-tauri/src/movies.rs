@@ -204,12 +204,15 @@ pub struct GenreCount {
 /// Genres that have a film to show, by name.
 pub async fn list_genres(pool: &SqlitePool) -> AppResult<Vec<GenreCount>> {
     Ok(sqlx::query_as(
-        "SELECT g.id, g.name, count(*) AS movie_count
-         FROM genre g JOIN movie_genre mg ON mg.genre_id = g.id JOIN movie m ON m.id = mg.movie_id
-         WHERE m.hidden_at IS NULL AND EXISTS (
-            SELECT 1 FROM media_file f JOIN library_folder lf ON lf.id = f.library_folder_id
-            WHERE f.movie_id = m.id AND lf.removed_at IS NULL
+        // Films first, each checked once. Starting from genres reads them all in random order.
+        "WITH shown AS MATERIALIZED (
+            SELECT m.id FROM movie m WHERE m.hidden_at IS NULL AND EXISTS (
+                SELECT 1 FROM media_file f JOIN library_folder lf ON lf.id = f.library_folder_id
+                WHERE f.movie_id = m.id AND lf.removed_at IS NULL
+            )
          )
+         SELECT g.id, g.name, count(*) AS movie_count
+         FROM shown CROSS JOIN movie_genre mg ON mg.movie_id = shown.id JOIN genre g ON g.id = mg.genre_id
          GROUP BY g.id ORDER BY g.name",
     )
     .fetch_all(pool)
