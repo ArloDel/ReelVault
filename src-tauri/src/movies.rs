@@ -2,7 +2,11 @@ use chrono::{SecondsFormat, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
-use crate::error::{AppError, AppResult};
+use crate::{
+    error::{AppError, AppResult},
+    library::text,
+    volume::{Volumes, resolve},
+};
 
 /// What to list. Everything left out means no limit on it.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -212,6 +216,132 @@ pub async fn list_genres(pool: &SqlitePool) -> AppResult<Vec<GenreCount>> {
     .await?)
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Genre {
+    pub id: String,
+    pub name: String,
+}
+
+/// Everything known about one film.
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct MovieDetail {
+    pub id: String,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub release_year: Option<i64>,
+    pub synopsis: Option<String>,
+    /// Minutes.
+    pub runtime: Option<i64>,
+    pub rating: Option<f64>,
+    #[sqlx(json)]
+    pub genres: Vec<Genre>,
+    #[sqlx(json)]
+    pub directors: Vec<String>,
+    #[sqlx(json)]
+    pub cast: Vec<String>,
+    pub poster_path: Option<String>,
+    pub backdrop_path: Option<String>,
+    pub tmdb_id: Option<String>,
+    pub match_state: String,
+    /// Fields the user edited, which metadata lookups leave alone.
+    #[sqlx(json)]
+    pub locked_fields: Vec<String>,
+    pub favorite: bool,
+    pub in_watchlist: bool,
+    pub hidden: bool,
+    pub added_at: String,
+    /// Playable files first, then the sharpest. Files of removed folders are left out.
+    #[sqlx(skip)]
+    pub files: Vec<MovieFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct MovieFile {
+    pub id: String,
+    pub folder_id: String,
+    /// Current place, or the last known one while the drive is away.
+    pub path: String,
+    pub file_name: String,
+    pub file_size: i64,
+    pub modified_at: String,
+    pub container: Option<String>,
+    pub duration_sec: Option<i64>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub video_codec: Option<String>,
+    pub audio_codec: Option<String>,
+    pub status: String,
+    pub probe_error: Option<String>,
+    /// `None` when this file was never played.
+    pub position_sec: Option<i64>,
+    pub completed: bool,
+    pub last_watched_at: Option<String>,
+}
+
+pub async fn get_detail(
+    pool: &SqlitePool,
+    volumes: &dyn Volumes,
+    movie_id: &str,
+) -> AppResult<MovieDetail> {
+    // A person is stored as a name, or as an object with a name.
+    let mut film: MovieDetail = sqlx::query_as(
+        "SELECT m.id, m.title, m.original_title, m.release_year, m.synopsis, m.runtime, m.rating,
+            (SELECT json_group_array(json_object('id', g.id, 'name', g.name) ORDER BY g.name)
+             FROM movie_genre mg JOIN genre g ON g.id = mg.genre_id WHERE mg.movie_id = m.id) AS genres,
+            (SELECT json_group_array(CASE j.type WHEN 'object' THEN j.value ->> 'name' ELSE j.value END ORDER BY j.key)
+             FROM json_each(m.directors_json) j) AS directors,
+            (SELECT json_group_array(CASE j.type WHEN 'object' THEN j.value ->> 'name' ELSE j.value END ORDER BY j.key)
+             FROM json_each(m.cast_json) j) AS \"cast\",
+            m.poster_path, m.backdrop_path, m.tmdb_id, m.match_state, m.locked_fields_json AS locked_fields,
+            m.favorited_at IS NOT NULL AS favorite, m.watchlisted_at IS NOT NULL AS in_watchlist,
+            m.hidden_at IS NOT NULL AS hidden, m.created_at AS added_at
+         FROM movie m WHERE m.id = ?",
+    )
+    .bind(movie_id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(unknown_movie)?;
+
+    let files: Vec<PlacedFile> = sqlx::query_as(
+        "SELECT f.id, f.library_folder_id AS folder_id, f.rel_path AS path, f.file_name, f.file_size, f.modified_at,
+            f.container, f.duration AS duration_sec, f.width, f.height, f.video_codec, f.audio_codec, f.status,
+            f.probe_error, p.position_sec, coalesce(p.completed, 0) AS completed, p.last_watched_at,
+            lf.volume_id, lf.rel_path AS folder_path, lf.last_known_path
+         FROM media_file f JOIN library_folder lf ON lf.id = f.library_folder_id
+         LEFT JOIN watch_progress p ON p.media_file_id = f.id
+         WHERE f.movie_id = ? AND lf.removed_at IS NULL
+         ORDER BY CASE f.status WHEN 'available' THEN 0 WHEN 'offline' THEN 1 ELSE 2 END,
+            f.width * f.height DESC NULLS LAST, f.file_name",
+    )
+    .bind(movie_id)
+    .fetch_all(pool)
+    .await?;
+    for PlacedFile {
+        mut file,
+        volume_id,
+        folder_path,
+        last_known_path,
+    } in files
+    {
+        let folder = resolve(volumes, &volume_id, &folder_path).unwrap_or(last_known_path.into());
+        file.path = text(&folder.join(&file.path))?.to_owned();
+        film.files.push(file);
+    }
+    Ok(film)
+}
+
+/// A file with what is needed to find its folder. Its `path` is still relative to that folder.
+#[derive(sqlx::FromRow)]
+struct PlacedFile {
+    #[sqlx(flatten)]
+    file: MovieFile,
+    volume_id: String,
+    folder_path: String,
+    last_known_path: String,
+}
+
 pub async fn set_favorite(pool: &SqlitePool, movie_id: &str, value: bool) -> AppResult<()> {
     mark(
         pool,
@@ -276,7 +406,7 @@ fn search_words(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{db::test_pool, scanner::reindex_movie};
+    use crate::{db::test_pool, scanner::reindex_movie, volume::FakeVolumes};
 
     async fn run(pool: &SqlitePool, sql: &'static str) {
         sqlx::raw_sql(sql).execute(pool).await.unwrap();
@@ -861,5 +991,95 @@ mod tests {
             .map(|g| (g.name.as_str(), g.movie_count))
             .collect();
         assert_eq!(genres, [("crime", 1), ("Drama", 2)]);
+    }
+
+    async fn detail(pool: &SqlitePool, volumes: FakeVolumes, id: &str) -> AppResult<MovieDetail> {
+        get_detail(pool, &volumes, id).await
+    }
+
+    #[tokio::test]
+    async fn detail_has_metadata() {
+        let pool = library().await;
+        run(
+            &pool,
+            r#"INSERT INTO movie (id, title, original_title, release_year, synopsis, runtime, rating, directors_json,
+                    cast_json, locked_fields_json, favorited_at, created_at, updated_at)
+                VALUES ('d', 'Dune', 'Dune: Part One', 2021, 'Sand.', 155, 7.8, '["Denis Villeneuve"]',
+                    '[{"name": "Zendaya", "character": "Chani"}, "Timothée Chalamet"]', '["title"]',
+                    '2026-01-01T00:00:00.000Z', '2025-01-01T00:00:00.000Z', '');
+               INSERT INTO genre (id, name) VALUES ('g1', 'Sci-Fi'), ('g2', 'Adventure');
+               INSERT INTO movie_genre (movie_id, genre_id) VALUES ('d', 'g1'), ('d', 'g2')"#,
+        )
+        .await;
+        let film = detail(&pool, FakeVolumes(vec![]), "d").await.unwrap();
+        assert_eq!(film.original_title.as_deref(), Some("Dune: Part One"));
+        assert_eq!(
+            (film.release_year, film.runtime, film.rating),
+            (Some(2021), Some(155), Some(7.8))
+        );
+        assert_eq!(film.directors, ["Denis Villeneuve"]);
+        assert_eq!(film.cast, ["Zendaya", "Timothée Chalamet"]);
+        assert_eq!(
+            film.genres
+                .iter()
+                .map(|g| g.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Adventure", "Sci-Fi"]
+        );
+        assert_eq!(film.locked_fields, ["title"]);
+        assert_eq!(
+            (film.favorite, film.in_watchlist, film.hidden),
+            (true, false, false)
+        );
+        assert_eq!(film.match_state, "pending");
+        assert!(film.files.is_empty());
+        let error = detail(&pool, FakeVolumes(vec![]), "nope")
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "MOVIE_UNKNOWN");
+    }
+
+    #[tokio::test]
+    async fn detail_lists_playable_files_first_then_the_sharpest() {
+        let pool = films(&["Dune"]).await;
+        file(&pool, "4k away", "Dune", "f", "offline").await;
+        file(&pool, "1080p", "Dune", "f", "available").await;
+        file(&pool, "removed", "Dune", "gone", "available").await;
+        run(
+            &pool,
+            "UPDATE media_file SET width = 1280, height = 720 WHERE id = 'Dune';
+             UPDATE media_file SET width = 1920, height = 1080 WHERE id = '1080p';
+             UPDATE media_file SET width = 3840, height = 2160 WHERE id = '4k away';
+             INSERT INTO watch_progress (media_file_id, position_sec, last_watched_at)
+                VALUES ('Dune', 60, '2026-01-01T00:00:00.000Z')",
+        )
+        .await;
+        let files = detail(&pool, FakeVolumes(vec![]), "Dune")
+            .await
+            .unwrap()
+            .files;
+        let order: Vec<_> = files.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(order, ["1080p", "Dune", "4k away"]);
+        assert_eq!(
+            (files[0].position_sec, files[1].position_sec),
+            (None, Some(60))
+        );
+        assert_eq!(files[0].duration_sec, Some(6000));
+    }
+
+    #[tokio::test]
+    async fn detail_follows_the_drive_letter() {
+        let pool = films(&["Dune.mkv"]).await;
+        let path = async |volumes| {
+            detail(&pool, volumes, "Dune.mkv").await.unwrap().files[0]
+                .path
+                .clone()
+        };
+        assert_eq!(
+            path(FakeVolumes(vec![("AAAA0001", "G:\\")])).await,
+            "G:\\Movies\\Dune.mkv"
+        );
+        // The drive is away.
+        assert_eq!(path(FakeVolumes(vec![])).await, "E:\\Movies\\Dune.mkv");
     }
 }
