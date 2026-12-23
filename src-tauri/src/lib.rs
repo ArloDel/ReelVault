@@ -5,6 +5,7 @@ pub mod error;
 pub mod ffprobe;
 pub mod filename;
 pub mod library;
+pub mod metadata;
 pub mod movies;
 pub mod scanner;
 pub mod settings;

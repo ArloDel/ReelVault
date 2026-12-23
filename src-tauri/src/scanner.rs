@@ -777,13 +777,19 @@ fn film_name(rel_path: &str) -> ParsedName {
     }
 }
 
-/// Rebuilds the search entry of one film.
-pub async fn reindex_movie(conn: &mut SqliteConnection, movie_id: &str) -> AppResult<()> {
-    // The film's rowid keys its entry, so the old one is found without a full scan.
+/// Removes the search entry of one film. Call it before the film itself goes.
+pub async fn unindex_movie(conn: &mut SqliteConnection, movie_id: &str) -> AppResult<()> {
+    // The film's rowid keys its entry, so it is found without a full scan.
     sqlx::query("DELETE FROM movie_fts WHERE rowid = (SELECT rowid FROM movie WHERE id = ?)")
         .bind(movie_id)
-        .execute(&mut *conn)
+        .execute(conn)
         .await?;
+    Ok(())
+}
+
+/// Rebuilds the search entry of one film.
+pub async fn reindex_movie(conn: &mut SqliteConnection, movie_id: &str) -> AppResult<()> {
+    unindex_movie(conn, movie_id).await?;
     sqlx::query(
         "INSERT INTO movie_fts (rowid, movie_id, title, original_title, release_year, genres, directors, cast_names)
          SELECT m.rowid, m.id, m.title, m.original_title, m.release_year,
@@ -900,7 +906,7 @@ fn time_text(time: std::time::SystemTime) -> String {
     DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn now() -> String {
+pub(crate) fn now() -> String {
     time_text(std::time::SystemTime::now())
 }
 
