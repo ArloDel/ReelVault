@@ -38,7 +38,7 @@ export function Poster({
     );
   }
   return (
-    <div aria-hidden className={cn(frame, "p-[8cqi] text-white")} style={{ backgroundColor: decadeColor(year) }}>
+    <div aria-hidden className={cn(frame, "text-white")} style={{ backgroundColor: decadeColor(year) }}>
       <p className="line-clamp-6 p-[8cqi] text-[12cqi] leading-[1.1] font-semibold tracking-tight break-words hyphens-auto">
         {title}
       </p>
