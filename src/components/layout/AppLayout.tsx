@@ -12,6 +12,7 @@ import {
 import { NavLink, Outlet } from "react-router";
 import { HiddenNotice } from "@/components/common/HiddenNotice";
 import { ScanStatus } from "@/components/common/ScanStatus";
+import { useMovieUpdates } from "@/hooks/useMovieUpdates";
 import { t } from "@/lib/i18n";
 
 function NavItem({ to, icon: Icon, label }: { to: string; icon: LucideIcon; label: string }) {
@@ -29,6 +30,7 @@ function NavItem({ to, icon: Icon, label }: { to: string; icon: LucideIcon; labe
 }
 
 export function AppLayout() {
+  useMovieUpdates();
   return (
     <div className="flex h-full dark:scheme-dark">
       <nav
