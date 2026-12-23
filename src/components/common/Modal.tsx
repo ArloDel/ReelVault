@@ -20,6 +20,8 @@ export function Modal({
   useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
+    // A form starts at its first field. Left alone, the browser may pick the part that scrolls.
+    dialog.querySelector("input")?.focus();
     return () => dialog.close();
   }, []);
 
