@@ -46,9 +46,9 @@ export function MovieDetailPage() {
 
 function Detail({ movie }: { movie: MovieDetail }) {
   const action = useMovieAction();
-  // The file watched last goes on, as Resume does. Otherwise the first one: playable and sharpest.
+  // The file watched last goes on, if it can play. Otherwise the first one: playable and sharpest.
   const watched = movie.files
-    .filter((file) => file.lastWatchedAt)
+    .filter((file) => file.lastWatchedAt && file.status === "available")
     .sort((a, b) => b.lastWatchedAt!.localeCompare(a.lastWatchedAt!))[0];
   const [picked, setPicked] = useState<string>();
   const file = movie.files.find((f) => f.id === picked) ?? watched ?? movie.files[0];
