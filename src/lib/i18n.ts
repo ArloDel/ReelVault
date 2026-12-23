@@ -199,6 +199,12 @@ const en = {
   "key.label": "TMDB API key",
   "key.save": "Save key",
   "key.hint": "Get one for free at themoviedb.org: sign in, open Settings, then API. The key stays on this computer.",
+  "notice.needs_review": "TMDB has more than one film that could be this one.",
+  "notice.needs_review.action": "Pick the film",
+  "notice.not_found": "TMDB does not know a film with this title and year.",
+  "notice.not_found.action": "Search again",
+  "notice.no_key": "Posters and details need your own TMDB API key.",
+  "notice.no_key.action": "Enter the key",
 };
 
 const id: typeof en = {
@@ -400,6 +406,12 @@ const id: typeof en = {
   "key.label": "API key TMDB",
   "key.save": "Simpan key",
   "key.hint": "Gratis di themoviedb.org: masuk, buka Settings, lalu API. Key hanya disimpan di komputer ini.",
+  "notice.needs_review": "Ada beberapa film di TMDB yang mirip dengan film ini.",
+  "notice.needs_review.action": "Pilih film",
+  "notice.not_found": "TMDB tidak punya film dengan judul dan tahun ini.",
+  "notice.not_found.action": "Cari lagi",
+  "notice.no_key": "Poster dan info film butuh API key TMDB milikmu.",
+  "notice.no_key.action": "Isi key",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };

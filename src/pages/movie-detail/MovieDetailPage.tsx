@@ -11,6 +11,7 @@ import { setFavorite, setWatchlist, type MovieDetail } from "@/lib/api";
 import { formatClock, formatRuntime } from "@/lib/format";
 import { errorText, t } from "@/lib/i18n";
 import { FileList } from "./FileList";
+import { MatchNotice } from "./MatchNotice";
 
 export function MovieDetailPage() {
   const { movieId = "" } = useParams();
@@ -133,6 +134,7 @@ function Detail({ movie }: { movie: MovieDetail }) {
             </p>
           )}
 
+          <MatchNotice movie={movie} />
           {movie.synopsis && <p className="mt-6 max-w-prose leading-relaxed select-text">{movie.synopsis}</p>}
           <dl className="mt-6 max-w-prose space-y-3 text-sm">
             <People label={t("detail.director")} names={movie.directors} />
