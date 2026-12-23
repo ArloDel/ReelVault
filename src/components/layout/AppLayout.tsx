@@ -1,5 +1,16 @@
-import { Bookmark, Clapperboard, Film, Heart, History, House, Settings, type LucideIcon } from "lucide-react";
+import {
+  Bookmark,
+  Clapperboard,
+  Film,
+  FolderOpen,
+  Heart,
+  History,
+  House,
+  Settings,
+  type LucideIcon,
+} from "lucide-react";
 import { NavLink, Outlet } from "react-router";
+import { ScanStatus } from "@/components/common/ScanStatus";
 import { t } from "@/lib/i18n";
 
 function NavItem({ to, icon: Icon, label }: { to: string; icon: LucideIcon; label: string }) {
@@ -18,7 +29,7 @@ function NavItem({ to, icon: Icon, label }: { to: string; icon: LucideIcon; labe
 
 export function AppLayout() {
   return (
-    <div className="flex h-screen bg-background">
+    <div className="flex h-full">
       <nav
         aria-label={t("nav.main")}
         className="flex w-56 shrink-0 flex-col overflow-y-auto border-r bg-sidebar p-3"
@@ -37,13 +48,17 @@ export function AppLayout() {
           <NavItem to="/favorites" icon={Heart} label="nav.favorites" />
           <NavItem to="/recently-watched" icon={History} label="nav.recentlyWatched" />
         </ul>
-        <ul className="mt-auto pt-6">
+        <ul className="mt-auto space-y-1 pt-6">
+          <NavItem to="/library" icon={FolderOpen} label="nav.library" />
           <NavItem to="/settings" icon={Settings} label="nav.settings" />
         </ul>
       </nav>
-      <main className="min-w-0 flex-1 overflow-y-auto p-8">
-        <Outlet />
-      </main>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <main className="flex-1 overflow-y-auto p-8">
+          <Outlet />
+        </main>
+        <ScanStatus />
+      </div>
     </div>
   );
 }

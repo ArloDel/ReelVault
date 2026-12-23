@@ -167,6 +167,15 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
     let mut done = summary.unchanged as usize;
     let mut last_progress: Option<Instant> = None;
     let mut claimed = HashSet::new();
+    // The total, before the first batch: probing 50 files can take a while.
+    if let Some((_, first)) = work.first() {
+        (ctx.on_progress)(&ScanProgress {
+            folder_id: folder_id.to_owned(),
+            done,
+            total,
+            current_file: first.rel_path.clone(),
+        });
+    }
     for batch in work.chunks(BATCH) {
         if ctx.cancel.load(Ordering::Relaxed) {
             return Err(known("SCAN_CANCELLED", "The scan was stopped".into()));
@@ -464,6 +473,30 @@ pub async fn refresh_availability(ctx: &ScanContext) -> AppResult<Vec<String>> {
         }
     }
     Ok(back)
+}
+
+/// A file the user may need to fix: gone from its drive, or unreadable by FFprobe.
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemFile {
+    pub id: String,
+    pub rel_path: String,
+    pub status: String,
+    pub probe_error: Option<String>,
+    pub movie_title: String,
+}
+
+/// Files of one folder that are missing or failed their probe, by path.
+pub async fn problem_files(pool: &SqlitePool, folder_id: &str) -> AppResult<Vec<ProblemFile>> {
+    Ok(sqlx::query_as(
+        "SELECT f.id, f.rel_path, f.status, f.probe_error, m.title AS movie_title
+         FROM media_file f JOIN movie m ON m.id = f.movie_id
+         WHERE f.library_folder_id = ? AND (f.status = 'missing' OR f.probe_error IS NOT NULL)
+         ORDER BY f.rel_path",
+    )
+    .bind(folder_id)
+    .fetch_all(pool)
+    .await?)
 }
 
 /// Points a known file at another place, chosen by the user. `path` is a real local path.
@@ -981,6 +1014,14 @@ pub mod commands {
                 Err(error) => eprintln!("drive check failed: {error}"),
             }
         });
+    }
+
+    #[tauri::command]
+    pub async fn list_problem_files(
+        scanner: State<'_, Scanner>,
+        folder_id: String,
+    ) -> AppResult<Vec<super::ProblemFile>> {
+        super::problem_files(&scanner.ctx.pool, &folder_id).await
     }
 
     #[tauri::command]
@@ -1829,5 +1870,53 @@ mod tests {
             ]
         );
         assert_ne!(other_id, lib.folder_id);
+    }
+
+    #[tokio::test]
+    async fn problem_files_lists_missing_and_unreadable_files() {
+        let lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.write("bad (2020).mkv");
+        lib.write("Alien (1979).mkv");
+        lib.scan().await;
+        std::fs::remove_file(lib.dir.path().join("Dune (2021).mkv")).unwrap();
+        lib.scan().await;
+
+        let files = problem_files(&lib.ctx.pool, &lib.folder_id).await.unwrap();
+
+        let rows: Vec<_> = files
+            .iter()
+            .map(|f| {
+                (
+                    f.rel_path.as_str(),
+                    f.status.as_str(),
+                    f.probe_error.as_deref(),
+                    f.movie_title.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("bad (2020).mkv", "available", Some("broken"), "bad"),
+                ("Dune (2021).mkv", "missing", None, "Dune"),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn progress_shows_the_total_before_the_first_probe() {
+        let mut lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.write("Alien (1979).mkv");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (log, probed) = (seen.clone(), lib.probed.clone());
+        lib.ctx.on_progress = Arc::new(move |p| {
+            log.lock()
+                .unwrap()
+                .push((p.done, p.total, probed.lock().unwrap().len()));
+        });
+        lib.scan().await;
+        assert_eq!(seen.lock().unwrap().first(), Some(&(0, 2, 0)));
     }
 }
