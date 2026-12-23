@@ -29,6 +29,8 @@ pub struct MovieQuery {
     pub recently_watched: bool,
     /// Films added in the last 30 days.
     pub recently_added: bool,
+    /// Films the lookup could not settle: several results fit, or none.
+    pub needs_review: bool,
     pub sort: Sort,
     /// `None` returns every film.
     pub limit: Option<i64>,
@@ -127,13 +129,14 @@ macro_rules! matching_films {
                 AND (NOT ?9 OR m.favorited_at IS NOT NULL)
                 AND (NOT ?10 OR m.watchlisted_at IS NOT NULL)
                 AND (NOT ?11 OR p.media_file_id IS NOT NULL)
-                AND (?12 IS NULL OR m.created_at >= ?12) ",
+                AND (?12 IS NULL OR m.created_at >= ?12)
+                AND (NOT ?14 OR m.match_state IN ('needs_review', 'not_found')) ",
             $rest
         )
     };
 }
 
-/// Fills `?1` to `?13` of `matching_films!`.
+/// Fills `?1` to `?14` of `matching_films!`.
 macro_rules! bind_filters {
     ($sql:expr, $query:expr, $hidden:expr) => {
         $sql.bind(search_words(&$query.text))
@@ -149,6 +152,7 @@ macro_rules! bind_filters {
             .bind($query.recently_watched)
             .bind($query.recently_added.then(|| days_ago(30)))
             .bind($hidden)
+            .bind($query.needs_review)
     };
 }
 
@@ -174,8 +178,8 @@ async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<
             m.favorited_at IS NOT NULL AS favorite,
             m.watchlisted_at IS NOT NULL AS in_watchlist",
         "ORDER BY
-            CASE ?14 WHEN 'added_asc' THEN m.created_at END,
-            CASE ?14
+            CASE ?15 WHEN 'added_asc' THEN m.created_at END,
+            CASE ?15
                 WHEN 'title_desc' THEN m.title
                 WHEN 'added_desc' THEN m.created_at
                 WHEN 'year_desc' THEN m.release_year
@@ -183,7 +187,7 @@ async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<
                 WHEN 'watched_desc' THEN p.last_watched_at
             END COLLATE NOCASE DESC NULLS LAST,
             m.title COLLATE NOCASE, m.release_year, m.id
-         LIMIT ?15 OFFSET ?16"
+         LIMIT ?16 OFFSET ?17"
     ));
     let items = bind_filters!(page, query, hidden)
         .bind(query.sort)
@@ -814,6 +818,24 @@ mod tests {
         };
         assert_eq!(list(&pool, genres(&["g1"])).await, ["A"]);
         assert_eq!(list(&pool, genres(&["g1", "g2"])).await, ["A", "B"]);
+    }
+
+    #[tokio::test]
+    async fn needs_review_means_several_results_or_none() {
+        let pool = films(&["Manual", "Matched", "None", "Pending", "Several"]).await;
+        run(
+            &pool,
+            "UPDATE movie SET match_state = 'manual' WHERE id = 'Manual';
+             UPDATE movie SET match_state = 'matched' WHERE id = 'Matched';
+             UPDATE movie SET match_state = 'not_found' WHERE id = 'None';
+             UPDATE movie SET match_state = 'needs_review' WHERE id = 'Several'",
+        )
+        .await;
+        let query = MovieQuery {
+            needs_review: true,
+            ..MovieQuery::default()
+        };
+        assert_eq!(list(&pool, query).await, ["None", "Several"]);
     }
 
     #[tokio::test]

@@ -140,6 +140,8 @@ export interface MovieQuery {
   recentlyWatched?: boolean;
   /** Added in the last 30 days. */
   recentlyAdded?: boolean;
+  /** Films the lookup could not settle: several results fit, or none. */
+  needsReview?: boolean;
   /** Default: title_asc. */
   sort?: MovieSort;
   /** Default: every film. */
