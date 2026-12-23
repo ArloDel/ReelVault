@@ -273,7 +273,8 @@ export interface MoviePatch {
   cast?: string[];
 }
 
-export type LockedField = keyof MoviePatch | "poster" | "backdrop";
+export type ArtworkKind = "poster" | "backdrop";
+export type LockedField = keyof MoviePatch | ArtworkKind;
 
 /** Looks one film up right away, or puts the whole library in the queue. */
 export const refreshMetadata = (movieId?: string) => call<void>("refresh_metadata", { movieId: movieId ?? null });
@@ -287,7 +288,7 @@ export const updateMovieMetadata = (movieId: string, patch: MoviePatch) =>
 /** Lets lookups change a field again. Its TMDB value comes back soon after. */
 export const unlockField = (movieId: string, field: LockedField) => call<void>("unlock_field", { movieId, field });
 /** Copies a JPG, PNG or WebP image of at most 10 MB. */
-export const setCustomArtwork = (movieId: string, kind: "poster" | "backdrop", path: string) =>
+export const setCustomArtwork = (movieId: string, kind: ArtworkKind, path: string) =>
   call<void>("set_custom_artwork", { movieId, kind, path });
 /** Deletes downloaded images. refreshMetadata() brings them back. */
 export const clearArtworkCache = () => call<void>("clear_artwork_cache");

@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { ArrowLeft, Bookmark, Heart, Play, RotateCcw, Star } from "lucide-react";
+import { ArrowLeft, Bookmark, Heart, Pencil, Play, RotateCcw, Star } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ErrorState } from "@/components/common/ErrorState";
 import { Poster } from "@/components/movie-card/Poster";
 import { Button } from "@/components/ui/button";
+import { setMovieDialog } from "@/hooks/useMovieDialog";
 import { useMovie, useMovieAction } from "@/hooks/useMovies";
 import { setFavorite, setWatchlist, type MovieDetail } from "@/lib/api";
 import { formatClock, formatRuntime } from "@/lib/format";
@@ -116,6 +117,15 @@ function Detail({ movie }: { movie: MovieDetail }) {
               label={t("nav.favorites")}
               onClick={() => action.mutate(() => setFavorite(movie.id, !movie.favorite))}
             />
+            <Button
+              size="lg"
+              variant="outline"
+              className="px-3"
+              onClick={() => setMovieDialog({ kind: "edit", movieId: movie.id })}
+            >
+              <Pencil aria-hidden />
+              {t("edit.heading")}
+            </Button>
           </div>
           {action.error && (
             <p role="alert" className="mt-3 text-sm text-destructive">

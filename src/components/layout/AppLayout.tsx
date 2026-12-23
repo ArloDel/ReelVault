@@ -14,6 +14,7 @@ import { HiddenNotice } from "@/components/common/HiddenNotice";
 import { ScanStatus } from "@/components/common/ScanStatus";
 import { useMovieUpdates } from "@/hooks/useMovieUpdates";
 import { t } from "@/lib/i18n";
+import { MovieDialogs } from "@/pages/movie-detail/MovieDialogs";
 
 function NavItem({ to, icon: Icon, label }: { to: string; icon: LucideIcon; label: string }) {
   return (
@@ -63,6 +64,7 @@ export function AppLayout() {
         <HiddenNotice />
         <ScanStatus />
       </div>
+      <MovieDialogs />
     </div>
   );
 }
