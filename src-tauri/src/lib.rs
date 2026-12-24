@@ -16,7 +16,7 @@ pub mod volume;
 use std::path::Path;
 
 use sqlx::SqlitePool;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, webview::PageLoadEvent};
 
 use artwork::Artwork;
 use backup::Startup;
@@ -107,6 +107,14 @@ pub fn run() {
             app.manage(DatabaseStatus(status.map_err(|error| error.to_string())));
             on_return(app.handle());
             Ok(())
+        })
+        .on_page_load(|webview, page| {
+            // A reloaded window has no player any more, so nobody else would let the scan go on.
+            if let (PageLoadEvent::Started, Some(scanner)) =
+                (page.event(), webview.try_state::<scanner::Scanner>())
+            {
+                playback::end(&scanner.ctx);
+            }
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(true) = event {
