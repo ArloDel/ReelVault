@@ -1,8 +1,12 @@
+use serde::Serialize;
 use sqlx::SqlitePool;
 
 use crate::{
     error::{AppError, AppResult},
-    scanner::now,
+    library::text,
+    movies::unknown_movie,
+    scanner::{ScanContext, now},
+    volume::resolve,
 };
 
 /// Whether a film counts as watched: 90% or more was played.
@@ -59,10 +63,113 @@ pub async fn reset_progress(pool: &SqlitePool, media_id: &str) -> AppResult<()> 
     Ok(())
 }
 
+/// What the player needs to open a film.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackInfo {
+    pub media_file_id: String,
+    pub movie_id: String,
+    pub title: String,
+    pub path: String,
+    pub start_sec: i64,
+    /// `None` when neither FFprobe nor the player could tell.
+    pub duration_sec: Option<i64>,
+}
+
+#[derive(sqlx::FromRow)]
+struct Candidate {
+    id: String,
+    title: String,
+    rel_path: String,
+    volume_id: String,
+    folder_path: String,
+    position_sec: i64,
+    completed: bool,
+    duration_sec: Option<i64>,
+}
+
+/// Finds the file to play and where to start.
+///
+/// Resuming takes the file watched last, playing takes the sharpest. When that one is not there,
+/// another file of the film is used, unless the user asked for this very file.
+pub async fn prepare(
+    ctx: &ScanContext,
+    movie_id: &str,
+    media_id: Option<&str>,
+    resume: bool,
+) -> AppResult<PlaybackInfo> {
+    let files: Vec<Candidate> = sqlx::query_as(
+        "SELECT f.id, m.title, f.rel_path, lf.volume_id, lf.rel_path AS folder_path,
+            coalesce(p.position_sec, 0) AS position_sec, coalesce(p.completed, 0) AS completed,
+            coalesce(p.duration_sec, f.duration) AS duration_sec
+         FROM media_file f JOIN movie m ON m.id = f.movie_id
+         JOIN library_folder lf ON lf.id = f.library_folder_id
+         LEFT JOIN watch_progress p ON p.media_file_id = f.id
+         WHERE f.movie_id = ?1 AND lf.removed_at IS NULL AND (?2 IS NULL OR f.id = ?2)
+         ORDER BY iif(?3, p.last_watched_at, NULL) DESC NULLS LAST,
+            f.width * f.height DESC NULLS LAST, f.file_name",
+    )
+    .bind(movie_id)
+    .bind(media_id)
+    .bind(resume)
+    .fetch_all(&ctx.pool)
+    .await?;
+    if files.is_empty() {
+        return Err(match media_id {
+            Some(_) => unknown_media(),
+            None => unknown_movie(),
+        });
+    }
+
+    let mut offline = false;
+    for file in files {
+        // The saved status can be old, so the drive itself is asked.
+        let Some(folder) = resolve(&*ctx.volumes, &file.volume_id, &file.folder_path) else {
+            offline = true;
+            continue;
+        };
+        let path = folder.join(&file.rel_path);
+        if path.is_file() {
+            return Ok(PlaybackInfo {
+                path: text(&path)?.to_owned(),
+                start_sec: if resume && !file.completed {
+                    file.position_sec
+                } else {
+                    0
+                },
+                media_file_id: file.id,
+                movie_id: movie_id.to_owned(),
+                title: file.title,
+                duration_sec: file.duration_sec,
+            });
+        }
+    }
+    Err(if offline {
+        AppError::Known {
+            code: "DRIVE_OFFLINE",
+            message: "The drive of this film is not connected".into(),
+        }
+    } else {
+        AppError::Known {
+            code: "FILE_MISSING",
+            message: "The file of this film is no longer on its drive".into(),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use std::{sync::Arc, time::Duration};
+
     use super::*;
-    use crate::scanner::tests::{Library, library};
+    use crate::{
+        library::remove_folder,
+        scanner::tests::{Library, library},
+        volume::FakeVolumes,
+    };
+
+    /// Two files of one film. By name, the first one goes first.
+    const TWO: [&str; 2] = ["Dune (2021) 1080p.mkv", "Dune (2021) 4K.mkv"];
 
     /// A library with these files, scanned. The scan reads every one as 7200 seconds long.
     async fn library_with(files: &[&str]) -> Library {
@@ -91,6 +198,26 @@ mod tests {
         )
         .await
         .unwrap();
+        // Saved times have milliseconds, so the next save is later for sure.
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+
+    /// Opens the film of the first file. `file` asks for one of its files.
+    async fn open(lib: &Library, file: Option<&str>, resume: bool) -> AppResult<PlaybackInfo> {
+        let movie_id: String =
+            sqlx::query_scalar("SELECT movie_id FROM media_file ORDER BY rel_path")
+                .fetch_one(&lib.ctx.pool)
+                .await
+                .unwrap();
+        let media_id = match file {
+            Some(rel_path) => Some(id_of(lib, rel_path).await),
+            None => None,
+        };
+        prepare(&lib.ctx, &movie_id, media_id.as_deref(), resume).await
+    }
+
+    fn delete(lib: &Library, rel_path: &str) {
+        std::fs::remove_file(lib.dir.path().join(rel_path)).unwrap();
     }
 
     /// Position, length, and whether the file was watched to the end.
@@ -182,5 +309,120 @@ mod tests {
             .unwrap();
         assert_eq!(progress(&lib, "Dune.mkv").await, None);
         assert!(progress(&lib, "Heat.mkv").await.is_some());
+    }
+
+    #[tokio::test]
+    async fn player_gets_all_it_needs() {
+        let lib = library_with(&["Sci-Fi/Dune (2021).mkv"]).await;
+        let info = open(&lib, None, false).await.unwrap();
+        assert_eq!(
+            info.media_file_id,
+            id_of(&lib, "Sci-Fi\\Dune (2021).mkv").await
+        );
+        assert_eq!((&*info.title, info.duration_sec), ("Dune", Some(7200)));
+        assert_eq!(
+            std::fs::read_to_string(&info.path).unwrap(),
+            "Sci-Fi/Dune (2021).mkv"
+        );
+    }
+
+    #[tokio::test]
+    async fn resume_uses_last_watched_file() {
+        let lib = library_with(&TWO).await;
+        save(&lib, TWO[0], 600, None).await;
+        save(&lib, TWO[1], 60, Some(7300)).await;
+        let info = open(&lib, None, true).await.unwrap();
+        assert_eq!(info.media_file_id, id_of(&lib, TWO[1]).await);
+        assert_eq!((info.start_sec, info.duration_sec), (60, Some(7300)));
+        // A file the user picked goes on from its own place.
+        let info = open(&lib, Some(TWO[0]), true).await.unwrap();
+        assert_eq!(info.media_file_id, id_of(&lib, TWO[0]).await);
+        assert_eq!(info.start_sec, 600);
+    }
+
+    #[tokio::test]
+    async fn play_uses_the_sharpest_file() {
+        let lib = library_with(&TWO).await;
+        save(&lib, TWO[0], 600, None).await;
+        sqlx::query("UPDATE media_file SET width = 3840, height = 2160 WHERE rel_path = ?")
+            .bind(TWO[1])
+            .execute(&lib.ctx.pool)
+            .await
+            .unwrap();
+        let info = open(&lib, None, false).await.unwrap();
+        assert_eq!(info.media_file_id, id_of(&lib, TWO[1]).await);
+    }
+
+    #[tokio::test]
+    async fn play_starts_at_zero() {
+        let lib = library_with(&["Dune.mkv"]).await;
+        save(&lib, "Dune.mkv", 600, None).await;
+        assert_eq!(open(&lib, None, false).await.unwrap().start_sec, 0);
+    }
+
+    #[tokio::test]
+    async fn resume_completed_movie_starts_at_zero() {
+        let lib = library_with(&["Dune.mkv"]).await;
+        save(&lib, "Dune.mkv", 7100, None).await;
+        assert_eq!(open(&lib, None, true).await.unwrap().start_sec, 0);
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn offline_file_returns_DRIVE_OFFLINE() {
+        let mut lib = library_with(&["Dune.mkv"]).await;
+        lib.ctx.volumes = Arc::new(FakeVolumes(vec![]));
+        for resume in [true, false] {
+            let error = open(&lib, None, resume).await.unwrap_err();
+            assert_eq!(error.code(), "DRIVE_OFFLINE");
+        }
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn missing_file_returns_FILE_MISSING() {
+        let lib = library_with(&["Dune.mkv"]).await;
+        delete(&lib, "Dune.mkv");
+        let error = open(&lib, None, true).await.unwrap_err();
+        assert_eq!(error.code(), "FILE_MISSING");
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_other_available_file() {
+        let lib = library_with(&TWO).await;
+        save(&lib, TWO[0], 600, None).await;
+        delete(&lib, TWO[0]);
+        let info = open(&lib, None, true).await.unwrap();
+        assert_eq!(info.media_file_id, id_of(&lib, TWO[1]).await);
+        assert_eq!(info.start_sec, 0);
+        // A file the user picked is never swapped for another.
+        let error = open(&lib, Some(TWO[0]), true).await.unwrap_err();
+        assert_eq!(error.code(), "FILE_MISSING");
+    }
+
+    #[tokio::test]
+    async fn drive_is_asked_for_when_it_would_help() {
+        let lib = library_with(&TWO).await;
+        sqlx::raw_sql(
+            "INSERT INTO library_folder (id, name, volume_id, rel_path, last_known_path)
+                VALUES ('away', 'Away', 'no-drive', 'Away', 'X:\\Away');
+             UPDATE media_file SET library_folder_id = 'away' WHERE rel_path LIKE '%1080p%'",
+        )
+        .execute(&lib.ctx.pool)
+        .await
+        .unwrap();
+        delete(&lib, TWO[1]);
+        let error = open(&lib, None, false).await.unwrap_err();
+        assert_eq!(error.code(), "DRIVE_OFFLINE");
+    }
+
+    #[tokio::test]
+    async fn only_films_and_files_of_the_library_open() {
+        let lib = library_with(&["Dune.mkv", "Heat.mkv"]).await;
+        let error = open(&lib, Some("Heat.mkv"), false).await.unwrap_err();
+        assert_eq!(error.code(), "MEDIA_UNKNOWN");
+        remove_folder(&lib.ctx.pool, &lib.folder_id).await.unwrap();
+        let error = open(&lib, None, false).await.unwrap_err();
+        assert_eq!(error.code(), "MOVIE_UNKNOWN");
     }
 }
