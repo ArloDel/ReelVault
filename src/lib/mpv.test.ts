@@ -54,3 +54,8 @@ test("volume and speed stay when another film opens", () => {
   const state = run(change("volume", 40), change("speed", 1.5), change("duration", 7200), { event: "loading" });
   expect(state).toMatchObject({ volume: 40, speed: 1.5, duration: null });
 });
+
+test("jumps are counted, but not the one that opens the film", () => {
+  const seek = { event: "seek" };
+  expect(run({ event: "loading" }, seek, loaded, seek, seek).jumps).toBe(2);
+});

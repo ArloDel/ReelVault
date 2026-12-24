@@ -43,6 +43,8 @@ export interface PlayerState {
   tracks: Tracks;
   /** The film is open, so positions are its own and not of the film before. */
   loaded: boolean;
+  /** How often the user went to another place in a film. */
+  jumps: number;
 }
 
 const noFilm = {
@@ -55,7 +57,7 @@ const noFilm = {
   loaded: false,
 };
 
-export const initial: PlayerState = { ...noFilm, paused: false, volume: 100, muted: false, speed: 1 };
+export const initial: PlayerState = { ...noFilm, paused: false, volume: 100, muted: false, speed: 1, jumps: 0 };
 
 /** An event from MPV, or `loading`: this app is about to change the film. */
 export type PlayerEvent = { event: string; name?: string; data?: unknown; reason?: string };
@@ -64,6 +66,7 @@ export function playerReducer(state: PlayerState, { event, name, data, reason }:
   if (event === "loading") return { ...state, ...noFilm };
   if (event === "file-loaded") return { ...state, loaded: true };
   if (event === "playback-restart") return state.ready || !state.loaded ? state : { ...state, ready: true };
+  if (event === "seek") return state.loaded ? { ...state, jumps: state.jumps + 1 } : state;
   if (event === "end-file") return reason === "error" ? { ...state, failed: true } : state;
   if (event !== "property-change") return state;
   switch (name) {
