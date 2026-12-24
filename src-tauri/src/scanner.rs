@@ -1057,8 +1057,8 @@ pub(crate) mod tests {
     pub(crate) struct Library {
         pub dir: tempfile::TempDir,
         pub ctx: ScanContext,
-        folder_id: String,
-        probed: Arc<Mutex<Vec<String>>>,
+        pub folder_id: String,
+        pub probed: Arc<Mutex<Vec<String>>>,
     }
 
     /// A library folder in a temp dir. The fake probe fails for names with "bad" in them.
