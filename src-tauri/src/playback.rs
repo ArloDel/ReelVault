@@ -1,3 +1,5 @@
+use std::sync::atomic::Ordering;
+
 use serde::Serialize;
 use sqlx::SqlitePool;
 
@@ -76,6 +78,30 @@ pub struct PlaybackInfo {
     pub duration_sec: Option<i64>,
 }
 
+/// Finds the file to play and where to start, and makes a running scan wait until `end`.
+///
+/// Resuming takes the file watched last, playing takes the sharpest. When that one is not there,
+/// another file of the film is used, unless the user asked for this very file.
+pub async fn prepare(
+    ctx: &ScanContext,
+    movie_id: &str,
+    media_id: Option<&str>,
+    resume: bool,
+) -> AppResult<PlaybackInfo> {
+    // First of all: the player may close again before a sleeping drive has answered.
+    ctx.paused.store(true, Ordering::Relaxed);
+    let found = find_file(ctx, movie_id, media_id, resume).await;
+    if found.is_err() {
+        end(ctx);
+    }
+    found
+}
+
+/// The player closed. A waiting scan goes on.
+pub fn end(ctx: &ScanContext) {
+    ctx.paused.store(false, Ordering::Relaxed);
+}
+
 #[derive(sqlx::FromRow)]
 struct Candidate {
     id: String,
@@ -88,11 +114,7 @@ struct Candidate {
     duration_sec: Option<i64>,
 }
 
-/// Finds the file to play and where to start.
-///
-/// Resuming takes the file watched last, playing takes the sharpest. When that one is not there,
-/// another file of the film is used, unless the user asked for this very file.
-pub async fn prepare(
+async fn find_file(
     ctx: &ScanContext,
     movie_id: &str,
     media_id: Option<&str>,
@@ -164,7 +186,10 @@ mod tests {
     use super::*;
     use crate::{
         library::remove_folder,
-        scanner::tests::{Library, library},
+        scanner::{
+            scan_folder,
+            tests::{Library, library},
+        },
         volume::FakeVolumes,
     };
 
@@ -424,5 +449,26 @@ mod tests {
         remove_folder(&lib.ctx.pool, &lib.folder_id).await.unwrap();
         let error = open(&lib, None, false).await.unwrap_err();
         assert_eq!(error.code(), "MOVIE_UNKNOWN");
+    }
+
+    #[tokio::test]
+    async fn scan_pauses_while_playing_and_resumes_after_end() {
+        let lib = library_with(&["Dune.mkv"]).await;
+        open(&lib, None, false).await.unwrap();
+        lib.write("Heat.mkv");
+        let (ctx, folder) = (lib.ctx.clone(), lib.folder_id.clone());
+        let scan = tokio::spawn(async move { scan_folder(&ctx, &folder).await });
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(lib.probed.lock().unwrap().len(), 1);
+        end(&lib.ctx);
+        assert_eq!(scan.await.unwrap().unwrap().added, 1);
+    }
+
+    #[tokio::test]
+    async fn film_that_cannot_open_does_not_pause_the_scan() {
+        let lib = library_with(&["Dune.mkv"]).await;
+        delete(&lib, "Dune.mkv");
+        open(&lib, None, false).await.unwrap_err();
+        assert!(!lib.ctx.paused.load(Ordering::Relaxed));
     }
 }
