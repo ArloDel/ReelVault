@@ -28,7 +28,8 @@ export function StartupGate({ children }: { children: ReactNode }) {
 
   const notice = db.data === "normal" || noticeClosed ? null : t(`startup.${db.data}`);
   return (
-    <div className="flex h-screen flex-col bg-background">
+    // The player shows its film through the window, so nothing may be painted behind it.
+    <div className="flex h-screen flex-col bg-background has-data-player:bg-transparent">
       {notice && (
         <div role="status" className="flex items-center gap-4 border-b bg-sidebar px-6 py-2 text-sm">
           <p className="flex-1">{notice}</p>
