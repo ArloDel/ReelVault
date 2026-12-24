@@ -6,7 +6,7 @@ use sqlx::SqlitePool;
 use crate::{
     error::{AppError, AppResult},
     library::text,
-    movies::unknown_movie,
+    movies::{MovieCard, MovieQuery, Sort, get_movies, unknown_movie},
     scanner::{ScanContext, now},
     volume::resolve,
 };
@@ -177,6 +177,18 @@ async fn find_file(
             message: "The file of this film is no longer on its drive".into(),
         }
     })
+}
+
+/// Films that were started but not finished, the latest first. Under 30 seconds is only a peek.
+pub async fn continue_watching(pool: &SqlitePool) -> AppResult<Vec<MovieCard>> {
+    let watched = MovieQuery {
+        recently_watched: true,
+        sort: Sort::WatchedDesc,
+        ..MovieQuery::default()
+    };
+    let mut films = get_movies(pool, &watched).await?.items;
+    films.retain(|film| !film.completed && film.position_sec >= Some(30));
+    Ok(films)
 }
 
 #[cfg(test)]
@@ -470,5 +482,18 @@ mod tests {
         delete(&lib, "Dune.mkv");
         open(&lib, None, false).await.unwrap_err();
         assert!(!lib.ctx.paused.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn continue_watching_excludes_completed_and_under_30_seconds() {
+        let lib = library_with(&["A.mkv", "B.mkv", "C.mkv", "D.mkv", "E.mkv"]).await;
+        save(&lib, "A.mkv", 30, None).await;
+        save(&lib, "B.mkv", 29, None).await;
+        save(&lib, "C.mkv", 7100, None).await;
+        save(&lib, "D.mkv", 600, None).await;
+        let films = continue_watching(&lib.ctx.pool).await.unwrap();
+        let titles: Vec<_> = films.iter().map(|film| &*film.title).collect();
+        // The latest first.
+        assert_eq!(titles, ["D", "A"]);
     }
 }
