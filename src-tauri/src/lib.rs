@@ -85,6 +85,11 @@ pub fn run() {
             metadata::commands::unlock_field,
             metadata::commands::set_custom_artwork,
             metadata::commands::clear_artwork_cache,
+            playback::commands::prepare_playback,
+            playback::commands::save_watch_progress,
+            playback::commands::end_playback,
+            playback::commands::reset_progress,
+            playback::commands::get_continue_watching,
             settings::commands::get_settings,
             settings::commands::update_setting,
         ])

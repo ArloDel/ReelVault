@@ -191,6 +191,49 @@ pub async fn continue_watching(pool: &SqlitePool) -> AppResult<Vec<MovieCard>> {
     Ok(films)
 }
 
+pub mod commands {
+    use sqlx::SqlitePool;
+    use tauri::State;
+
+    use super::PlaybackInfo;
+    use crate::{error::AppResult, movies::MovieCard, scanner::Scanner};
+
+    #[tauri::command]
+    pub async fn prepare_playback(
+        scanner: State<'_, Scanner>,
+        movie_id: String,
+        media_id: Option<String>,
+        resume: bool,
+    ) -> AppResult<PlaybackInfo> {
+        super::prepare(&scanner.ctx, &movie_id, media_id.as_deref(), resume).await
+    }
+
+    #[tauri::command]
+    pub async fn save_watch_progress(
+        pool: State<'_, SqlitePool>,
+        media_id: String,
+        position_sec: i64,
+        duration_sec: Option<i64>,
+    ) -> AppResult<()> {
+        super::save_progress(&pool, &media_id, position_sec, duration_sec).await
+    }
+
+    #[tauri::command]
+    pub fn end_playback(scanner: State<Scanner>) {
+        super::end(&scanner.ctx);
+    }
+
+    #[tauri::command]
+    pub async fn reset_progress(pool: State<'_, SqlitePool>, media_id: String) -> AppResult<()> {
+        super::reset_progress(&pool, &media_id).await
+    }
+
+    #[tauri::command]
+    pub async fn get_continue_watching(pool: State<'_, SqlitePool>) -> AppResult<Vec<MovieCard>> {
+        super::continue_watching(&pool).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{sync::Arc, time::Duration};
