@@ -6,6 +6,7 @@ import { useMovieAction } from "@/hooks/useMovies";
 import type { MovieCard as Movie } from "@/lib/api";
 import { formatRuntime } from "@/lib/format";
 import { errorText, t } from "@/lib/i18n";
+import { useOpenPlayer } from "@/lib/playQueue";
 import { cn } from "@/lib/utils";
 import { MovieMenu } from "./MovieMenu";
 import { Poster } from "./Poster";
@@ -16,21 +17,22 @@ export const CAPTION_HEIGHT = 48;
 /** One film. Click opens it, hover shows its length and Play, right click shows its menu. */
 export function MovieCard({
   movie,
-  onPlay,
+  queue,
   ...link
 }: {
   movie: Movie;
-  /** Without it Play stays off. */
-  onPlay?: (movie: Movie) => void;
+  /** The list this card is in, for previous and next in the player. */
+  queue: string[];
 } & Omit<ComponentProps<typeof Link>, "to">) {
   const action = useMovieAction();
+  const openPlayer = useOpenPlayer();
   const available = movie.status === "available";
   const runtime = formatRuntime(movie.runtime);
 
   return (
     <MovieMenu movie={movie} action={action}>
       <article className="group/card relative">
-        <Link {...link} to={`/movies/${movie.id}`} className="block rounded-lg outline-none">
+        <Link {...link} to={`/movies/${movie.id}`} state={{ queue }} className="block rounded-lg outline-none">
           <Poster
             path={movie.posterPath}
             title={movie.title}
@@ -75,9 +77,11 @@ export function MovieCard({
           <Button
             size="icon-lg"
             className="pointer-events-auto rounded-full"
-            aria-label={t("movie.playTitle", { title: movie.title })}
-            disabled={!onPlay || !available}
-            onClick={() => onPlay?.(movie)}
+            aria-label={t(movie.positionSec && !movie.completed ? "movie.resumeTitle" : "movie.playTitle", {
+              title: movie.title,
+            })}
+            disabled={!available}
+            onClick={() => openPlayer({ movieId: movie.id, resume: true, queue })}
           >
             <Play className="fill-current" aria-hidden />
           </Button>

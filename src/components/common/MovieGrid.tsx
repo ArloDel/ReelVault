@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useLocation } from "react-router";
 import { ErrorState } from "@/components/common/ErrorState";
@@ -91,6 +91,7 @@ function Rows({
     initialOffset: start,
   });
   useEffect(() => rows.measure(), [rows, rowHeight]);
+  const queue = useMemo(() => movies.filter((m) => m.status === "available").map((m) => m.id), [movies]);
 
   function onKeyDown(event: KeyboardEvent<HTMLUListElement>) {
     const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[event.key];
@@ -115,7 +116,7 @@ function Rows({
               transform: `translate(${column * (cardWidth + GAP)}px, ${row.start}px)`,
             }}
           >
-            <MovieCard movie={movie} data-index={row.index * columns + column} />
+            <MovieCard movie={movie} queue={queue} data-index={row.index * columns + column} />
           </li>
         )),
       )}
