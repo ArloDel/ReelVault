@@ -1,3 +1,9 @@
+// The only file that talks to MPV. docs/spike-mpv.md says why it is written this way:
+// never read with format "node", change properties with the "set" command, never overlap init and destroy.
+import { useSyncExternalStore } from "react";
+import { command, destroy, init, listenEvents, type MpvObservableProperty } from "tauri-plugin-libmpv-api";
+import { language } from "./i18n";
+
 export interface Track {
   id: number;
   title?: string;
@@ -84,4 +90,136 @@ export function playerReducer(state: PlayerState, { event, name, data, reason }:
     default:
       return state;
   }
+}
+
+const OBSERVED: MpvObservableProperty[] = [
+  ["time-pos", "double", "none"],
+  ["duration", "double", "none"],
+  ["pause", "flag"],
+  ["eof-reached", "flag", "none"],
+  ["volume", "double"],
+  ["mute", "flag"],
+  ["speed", "double"],
+  ["track-list", "node"],
+];
+
+let state = initial;
+const listeners = new Set<() => void>();
+
+function dispatch(event: PlayerEvent) {
+  const next = playerReducer(state, event);
+  if (next === state) return;
+  if (next.volume !== state.volume) localStorage.setItem("volume", String(next.volume));
+  state = next;
+  for (const listener of listeners) listener();
+}
+
+/** What the player is doing right now. */
+export const playerState = () => state;
+
+export function usePlayer(): PlayerState {
+  return useSyncExternalStore((listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }, playerState);
+}
+
+let queue: Promise<unknown> = Promise.resolve();
+function enqueue(run: () => Promise<unknown>): Promise<void> {
+  const done = queue.catch(() => {}).then(run);
+  queue = done;
+  return done.then(() => {});
+}
+
+let listening: Promise<unknown> | undefined;
+let open = false;
+/** Whether MPV runs. While it does, the plugin closes it before it lets the window close. */
+export const isOpen = () => open;
+
+export function start(): Promise<void> {
+  return enqueue(async () => {
+    await (listening ??= listenEvents(dispatch as Parameters<typeof listenEvents>[0]));
+    await init({
+      initialOptions: {
+        vo: "gpu-next",
+        hwdec: "auto-safe",
+        "keep-open": "yes",
+        "force-window": "yes",
+        "osd-level": 0,
+        "sub-auto": "exact",
+        // ponytail: subtitles follow the app's language and audio follows the file. Task 15 adds settings for both.
+        slang: language === "id" ? "id,ind,in" : "en,eng",
+        "volume-max": 100,
+        volume: Number(localStorage.getItem("volume") ?? 100),
+      },
+      observedProperties: OBSERVED,
+    });
+    open = true;
+  });
+}
+
+export function stop(): Promise<void> {
+  return enqueue(() => {
+    open = false;
+    return destroy();
+  });
+}
+
+/** Opens a film at a second. */
+export function load(path: string, startSec: number): Promise<void> {
+  dispatch({ event: "loading" });
+  return enqueue(async () => {
+    await set("video-aspect-override", "no");
+    await set("panscan", 0);
+    await set("pause", false);
+    await command("loadfile", [path, "replace", "-1", `start=${startSec}`]);
+  });
+}
+
+/** Stops the film but keeps MPV for the next one. */
+export function unload(): void {
+  dispatch({ event: "loading" });
+  enqueue(() => command("stop")).catch(() => {});
+}
+
+async function set(property: string, value: string | number | boolean) {
+  await command("set", [property, typeof value === "boolean" ? (value ? "yes" : "no") : String(value)]);
+}
+
+/** For buttons and keys. MPV refuses some while no film is open, and then there is nothing to do. */
+const quietly = (action: Promise<unknown>) => void action.catch(() => {});
+
+export function togglePause() {
+  if (state.ended) {
+    seek(0);
+    quietly(set("pause", false));
+  } else quietly(command("cycle", ["pause"]));
+}
+
+export function seek(seconds: number) {
+  if (!state.loaded) return;
+  const target = Math.min(Math.max(seconds, 0), state.duration ?? seconds);
+  // Shown at once, so the slider does not jump back under the pointer.
+  dispatch({ event: "property-change", name: "time-pos", data: target });
+  quietly(command("seek", [String(target), "absolute"]));
+}
+
+export const skip = (seconds: number) => seek((state.position ?? 0) + seconds);
+
+export function setVolume(volume: number) {
+  quietly(set("volume", Math.min(Math.max(volume, 0), 100)));
+  if (state.muted) quietly(set("mute", false));
+}
+
+export const toggleMute = () => quietly(command("cycle", ["mute"]));
+export const setSpeed = (speed: number) => quietly(set("speed", speed));
+export const selectAudio = (id: number) => quietly(set("aid", id));
+/** Null turns subtitles off. */
+export const selectSubtitle = (id: number | null) => quietly(set("sid", id ?? "no"));
+export const addSubtitle = (path: string) => command("sub-add", [path, "select"]);
+
+/** The film's own shape, the whole window with the edges cut off, or a fixed shape such as `16:9`. */
+export function setAspect(aspect: string) {
+  quietly(set("panscan", aspect === "fill" ? 1 : 0));
+  quietly(set("video-aspect-override", aspect === "fill" || aspect === "original" ? "no" : aspect));
 }
