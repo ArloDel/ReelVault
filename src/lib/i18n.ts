@@ -208,6 +208,7 @@ const en = {
   "review.button": "To check: {count}",
   "review.empty": "Nothing left to check",
   "review.emptyHint": "Films that TMDB is not sure about show up here.",
+  "error.FILE_MISSING": "The film file is no longer where it was. Scan its folder again, or point to the file.",
 };
 
 const id: typeof en = {
@@ -418,6 +419,7 @@ const id: typeof en = {
   "review.button": "Perlu dicek: {count}",
   "review.empty": "Semua sudah dicek",
   "review.emptyHint": "Film yang belum pasti di TMDB muncul di sini.",
+  "error.FILE_MISSING": "File film sudah tidak ada di tempatnya. Scan ulang foldernya, atau tunjuk file-nya.",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
