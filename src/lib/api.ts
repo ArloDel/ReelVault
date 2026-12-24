@@ -237,6 +237,36 @@ export const hideMovie = (movieId: string) => call<void>("hide_movie", { movieId
 export const unhideMovie = (movieId: string) => call<void>("unhide_movie", { movieId });
 export const listHiddenMovies = () => call<MovieCard[]>("list_hidden_movies");
 
+/** What the player needs to open a film. */
+export interface PlaybackInfo {
+  mediaFileId: string;
+  movieId: string;
+  title: string;
+  path: string;
+  startSec: number;
+  /** Null when nobody could tell yet. */
+  durationSec: number | null;
+}
+
+/**
+ * Picks a file: the one asked for, else the one watched last (resume) or the sharpest (play).
+ * A running scan waits until endPlayback(). Rejects with DRIVE_OFFLINE or FILE_MISSING.
+ */
+export const preparePlayback = (movieId: string, resume: boolean, mediaId?: string) =>
+  call<PlaybackInfo>("prepare_playback", { movieId, mediaId: mediaId ?? null, resume });
+/** Takes the player's own numbers. The backend counts whole seconds. */
+export const saveWatchProgress = (mediaId: string, positionSec: number, durationSec: number | null) =>
+  call<void>("save_watch_progress", {
+    mediaId,
+    positionSec: Math.floor(positionSec),
+    durationSec: durationSec === null ? null : Math.floor(durationSec),
+  });
+export const endPlayback = () => call<void>("end_playback");
+/** Forgets how far a file was played. */
+export const resetProgress = (mediaId: string) => call<void>("reset_progress", { mediaId });
+/** Films started but not finished, the latest first. */
+export const getContinueWatching = () => call<MovieCard[]>("get_continue_watching");
+
 export interface Settings {
   metadataEnabled: boolean;
   /** The key itself never leaves the backend. */
