@@ -221,6 +221,9 @@ export const selectAudio = (id: number) => quietly(set("aid", id));
 export const selectSubtitle = (id: number | null) => quietly(set("sid", id ?? "no"));
 export const addSubtitle = (path: string) => command("sub-add", [path, "select"]);
 
+/** Lifts subtitles above the controls while those are on screen. */
+export const raiseSubtitles = (raised: boolean) => quietly(set("sub-pos", raised ? 84 : 100));
+
 /** The film's own shape, the whole window with the edges cut off, or a fixed shape such as `16:9`. */
 export function setAspect(aspect: string) {
   quietly(set("panscan", aspect === "fill" ? 1 : 0));
