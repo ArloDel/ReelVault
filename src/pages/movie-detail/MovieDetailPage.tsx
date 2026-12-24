@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { ArrowLeft, Bookmark, Heart, Pencil, Play, RotateCcw, Star } from "lucide-react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { ErrorState } from "@/components/common/ErrorState";
 import { Poster } from "@/components/movie-card/Poster";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { useMovie, useMovieAction } from "@/hooks/useMovies";
 import { setFavorite, setWatchlist, type MovieDetail } from "@/lib/api";
 import { formatClock, formatRuntime } from "@/lib/format";
 import { errorText, t } from "@/lib/i18n";
+import { useOpenPlayer } from "@/lib/playQueue";
 import { FileList } from "./FileList";
 import { MatchNotice } from "./MatchNotice";
 
@@ -49,6 +50,10 @@ function Detail({ movie }: { movie: MovieDetail }) {
     .sort((a, b) => b.lastWatchedAt!.localeCompare(a.lastWatchedAt!))[0];
   const [picked, setPicked] = useState<string>();
   const file = movie.files.find((f) => f.id === picked) ?? watched ?? movie.files[0];
+  const openPlayer = useOpenPlayer();
+  const queue: string[] = useLocation().state?.queue ?? [];
+  // The file that is selected on this page, never another one.
+  const play = (resume: boolean) => openPlayer({ movieId: movie.id, mediaId: file?.id, resume, queue });
   const resumeAt = file?.positionSec && !file.completed ? file.positionSec : null;
 
   return (
@@ -95,14 +100,19 @@ function Detail({ movie }: { movie: MovieDetail }) {
           )}
 
           <div className="mt-6 flex flex-wrap gap-2">
-            {/* ponytail: Task 13 brings the player and turns these two on. */}
             {resumeAt !== null && (
-              <Button size="lg" className="px-4" disabled>
+              <Button size="lg" className="px-4" onClick={() => play(true)}>
                 <Play className="fill-current" aria-hidden />
                 {t("detail.resume", { time: formatClock(resumeAt) })}
               </Button>
             )}
-            <Button size="lg" className="px-4" variant={resumeAt !== null ? "outline" : "default"} disabled>
+            <Button
+              size="lg"
+              className="px-4"
+              variant={resumeAt !== null ? "outline" : "default"}
+              disabled={!file}
+              onClick={() => play(false)}
+            >
               {resumeAt !== null ? <RotateCcw aria-hidden /> : <Play className="fill-current" aria-hidden />}
               {t(resumeAt !== null ? "detail.playFromStart" : "detail.play")}
             </Button>

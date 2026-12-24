@@ -334,22 +334,22 @@ src/
 
 **Hasil:** film bisa ditonton di dalam aplikasi dan dilanjutkan nanti.
 
-**Files:** Create: `src/pages/player/PlayerPage.tsx`, `src/components/player/{Controls,Timeline,TrackMenu}.tsx`, `src/lib/{mpv,playQueue}.ts`. Test: `src/lib/{mpv,playQueue}.test.ts`. Delete: `PlayerSpike.tsx`, rute `player-spike`, dan izin jendela di `capabilities/default.json` yang tidak dipakai lagi
+**Files:** Create: `src/pages/player/PlayerPage.tsx`, `src/components/player/{Controls,Timeline,PlayerMenu}.tsx`, `src/lib/{mpv,playQueue}.ts`. Test: `src/lib/{mpv,playQueue}.test.ts`. Delete: `PlayerSpike.tsx`, rute `player-spike`, dan izin jendela di `capabilities/default.json` yang tidak dipakai lagi
 
 **Interfaces:**
 - Consumes: Task 12, keputusan Task 2.
 - Produces: `openPlayer({ movieId, mediaId?, resume, queue: string[] })`; `parseTracks(trackList): { audio: Track[], subtitles: Track[] }`; `neighbors(queue: string[], id: string): { prev?: string, next?: string }`.
 
-- [ ] Tes gagal: `neighbors` di awal, tengah, akhir daftar; `parseTracks` memisah audio dan subtitle serta menandai yang aktif.
-- [ ] Baca `docs/spike-mpv.md` bagian "Wajib untuk Task 13". Empat aturan itu mengikat.
-- [ ] Buat `mpv.ts`: satu-satunya file yang memanggil plugin. Opsi: `sub-auto=exact`, `keep-open=yes`, `hwdec=auto-safe`, `alang` dan `slang` dari setting.
-- [ ] Buat kontrol PRD 4.6: play/pause, maju/mundur 10 detik, timeline, volume, fullscreen, kecepatan 0.5–2x, subtitle (dan pilih file subtitle), audio, rasio, film sebelum/sesudah.
-- [ ] Pintasan: Space, panah kiri/kanan, panah atas/bawah, F, M, Esc. Kontrol sembunyi setelah 3 detik diam.
-- [ ] Simpan progres tiap 5 detik, saat pause, seek, ganti film, keluar player, dan tutup jendela (tunggu simpan, batas 2 detik).
-- [ ] Error jelas untuk `DRIVE_OFFLINE`, `FILE_MISSING`, dan file gagal diputar. Drive dicabut saat menonton: progres aman, pesan tampil.
-- [ ] Hidupkan Play dan Resume di card dan halaman detail.
-- [ ] Cek nyata: tonton, tutup paksa lewat Task Manager, buka lagi. Posisi mundur paling banyak 5 detik.
-- [ ] Tes lulus. Commit `feat: video player`.
+- [x] Tes gagal: `neighbors` di awal, tengah, akhir daftar; `parseTracks` memisah audio dan subtitle serta menandai yang aktif.
+- [x] Baca `docs/spike-mpv.md` bagian "Wajib untuk Task 13". Empat aturan itu mengikat.
+- [x] Buat `mpv.ts`: satu-satunya file yang memanggil plugin. Opsi: `sub-auto=exact`, `keep-open=yes`, `hwdec=auto-safe`, `slang` ikut bahasa aplikasi. `alang` menunggu setting audio di Task 15.
+- [x] Buat kontrol PRD 4.6: play/pause, maju/mundur 10 detik, timeline, volume, fullscreen, kecepatan 0.5–2x, subtitle (dan pilih file subtitle), audio, rasio, film sebelum/sesudah.
+- [x] Pintasan: Space, panah kiri/kanan, panah atas/bawah, F, M, Esc. Kontrol sembunyi setelah 3 detik diam.
+- [x] Simpan progres tiap 5 detik, saat pause, seek, ganti film, keluar player, dan tutup jendela (tunggu simpan, batas 2 detik).
+- [x] Error jelas untuk `DRIVE_OFFLINE`, `FILE_MISSING`, dan file gagal diputar. Drive dicabut saat menonton: progres aman, pesan tampil.
+- [x] Hidupkan Play dan Resume di card dan halaman detail.
+- [x] Cek nyata: tonton, tutup paksa lewat Task Manager, buka lagi. Posisi mundur paling banyak 5 detik.
+- [x] Tes lulus. Commit `feat: video player`.
 
 ### Task 14: Dashboard
 

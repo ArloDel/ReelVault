@@ -7,7 +7,7 @@ import { GenresPage } from "@/pages/genres/GenresPage";
 import { LibraryPage } from "@/pages/library/LibraryPage";
 import { MovieDetailPage } from "@/pages/movie-detail/MovieDetailPage";
 import { MoviesPage } from "@/pages/movies/MoviesPage";
-import { PlayerSpike } from "@/pages/player/PlayerSpike";
+import { PlayerPage } from "@/pages/player/PlayerPage";
 import { WelcomeGate } from "@/pages/welcome/Welcome";
 
 // ponytail: one stand-in for every page. Tasks 14 and 15 replace each use with the real page.
@@ -25,7 +25,7 @@ export default function App() {
     <BrowserRouter>
       <StartupGate>
         <Routes>
-          <Route path="player-spike" element={<PlayerSpike />} />
+          <Route path="player" element={<PlayerPage />} />
           <Route
             element={
               <WelcomeGate>
