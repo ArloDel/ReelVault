@@ -318,7 +318,7 @@ src/
 - Consumes: `resolve`, `ScanContext.paused`, `get_setting`. Bila Task 10 belum ada, buat `settings.rs` di task ini.
 - Produces: `struct PlaybackInfo { media_file_id, movie_id, title, path, start_sec, duration_sec }`; command `prepare_playback(movieId, mediaId?, resume)`, `save_watch_progress(mediaId, positionSec, durationSec)`, `end_playback()`, `reset_progress(mediaId)`, `get_continue_watching()`; `fn is_completed(position: i64, duration: i64) -> bool`.
 
-- [ ] Tes gagal:
+- [x] Tes gagal:
   - `is_completed(90, 100)` = true, `(89, 100)` = false, `(50, 0)` = false
   - `resume_uses_last_watched_file`
   - `play_starts_at_zero`, `resume_completed_movie_starts_at_zero`
@@ -328,7 +328,7 @@ src/
   - `falls_back_to_other_available_file`: hanya bila `mediaId` tidak diminta
   - `continue_watching_excludes_completed_and_under_30_seconds`
   - `scan_pauses_while_playing_and_resumes_after_end`
-- [ ] Buat `playback.rs`. Tes lulus. Commit `feat: playback state`.
+- [x] Buat `playback.rs`. Tes lulus. Commit `feat: playback state`.
 
 ### Task 13: Layar player
 
