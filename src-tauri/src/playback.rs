@@ -50,6 +50,15 @@ fn unknown_media() -> AppError {
     }
 }
 
+/// Forgets how far a file was played, as if it never was.
+pub async fn reset_progress(pool: &SqlitePool, media_id: &str) -> AppResult<()> {
+    sqlx::query("DELETE FROM watch_progress WHERE media_file_id = ?")
+        .bind(media_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,5 +170,17 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.code(), "MEDIA_UNKNOWN");
+    }
+
+    #[tokio::test]
+    async fn reset_forgets_one_file() {
+        let lib = library_with(&["Dune.mkv", "Heat.mkv"]).await;
+        save(&lib, "Dune.mkv", 600, None).await;
+        save(&lib, "Heat.mkv", 700, None).await;
+        reset_progress(&lib.ctx.pool, &id_of(&lib, "Dune.mkv").await)
+            .await
+            .unwrap();
+        assert_eq!(progress(&lib, "Dune.mkv").await, None);
+        assert!(progress(&lib, "Heat.mkv").await.is_some());
     }
 }
