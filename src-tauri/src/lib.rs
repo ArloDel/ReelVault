@@ -7,6 +7,7 @@ pub mod filename;
 pub mod library;
 pub mod metadata;
 pub mod movies;
+pub mod playback;
 pub mod scanner;
 pub mod settings;
 pub mod tmdb;
@@ -15,7 +16,7 @@ pub mod volume;
 use std::path::Path;
 
 use sqlx::SqlitePool;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, webview::PageLoadEvent};
 
 use artwork::Artwork;
 use backup::Startup;
@@ -84,6 +85,11 @@ pub fn run() {
             metadata::commands::unlock_field,
             metadata::commands::set_custom_artwork,
             metadata::commands::clear_artwork_cache,
+            playback::commands::prepare_playback,
+            playback::commands::save_watch_progress,
+            playback::commands::end_playback,
+            playback::commands::reset_progress,
+            playback::commands::get_continue_watching,
             settings::commands::get_settings,
             settings::commands::update_setting,
         ])
@@ -101,6 +107,14 @@ pub fn run() {
             app.manage(DatabaseStatus(status.map_err(|error| error.to_string())));
             on_return(app.handle());
             Ok(())
+        })
+        .on_page_load(|webview, page| {
+            // A reloaded window has no player any more, so nobody else would let the scan go on.
+            if let (PageLoadEvent::Started, Some(scanner)) =
+                (page.event(), webview.try_state::<scanner::Scanner>())
+            {
+                playback::end(&scanner.ctx);
+            }
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(true) = event {

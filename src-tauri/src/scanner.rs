@@ -1043,7 +1043,7 @@ pub mod commands {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Mutex;
 
     use super::*;
@@ -1054,15 +1054,15 @@ mod tests {
         volume::{WindowsVolumes, local_dir, local_file},
     };
 
-    struct Library {
-        dir: tempfile::TempDir,
-        ctx: ScanContext,
-        folder_id: String,
-        probed: Arc<Mutex<Vec<String>>>,
+    pub(crate) struct Library {
+        pub dir: tempfile::TempDir,
+        pub ctx: ScanContext,
+        pub folder_id: String,
+        pub probed: Arc<Mutex<Vec<String>>>,
     }
 
     /// A library folder in a temp dir. The fake probe fails for names with "bad" in them.
-    async fn library() -> Library {
+    pub(crate) async fn library() -> Library {
         let pool = test_pool().await;
         let dir = tempfile::tempdir().unwrap();
         let root = local_dir(dir.path()).unwrap();
@@ -1106,13 +1106,13 @@ mod tests {
 
     impl Library {
         /// Writes a file whose content is its own path, so every file has its own fingerprint.
-        fn write(&self, rel: &str) {
+        pub fn write(&self, rel: &str) {
             let path = self.dir.path().join(rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, rel).unwrap();
         }
 
-        async fn scan(&self) -> ScanSummary {
+        pub async fn scan(&self) -> ScanSummary {
             scan_folder(&self.ctx, &self.folder_id).await.unwrap()
         }
 
