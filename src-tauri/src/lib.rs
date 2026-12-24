@@ -7,6 +7,7 @@ pub mod filename;
 pub mod library;
 pub mod metadata;
 pub mod movies;
+pub mod playback;
 pub mod scanner;
 pub mod settings;
 pub mod tmdb;
