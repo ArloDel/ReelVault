@@ -28,6 +28,8 @@ export function MovieCard({
   const openPlayer = useOpenPlayer();
   const available = movie.status === "available";
   const runtime = formatRuntime(movie.runtime);
+  const started = movie.positionSec !== null && movie.positionSec > 0 && !movie.completed;
+  const watched = started && movie.durationSec ? Math.min(100, (movie.positionSec! / movie.durationSec) * 100) : null;
 
   return (
     <MovieMenu movie={movie} action={action}>
@@ -42,6 +44,15 @@ export function MovieCard({
               !available && "opacity-45",
             )}
           />
+          {watched !== null && (
+            <div
+              className="absolute inset-x-2 h-1 overflow-hidden rounded-full bg-black/60 ring-1 ring-black/40"
+              style={{ bottom: CAPTION_HEIGHT + 6 }}
+            >
+              <div className="h-full rounded-full bg-white" style={{ width: `${watched}%` }} />
+              <span className="sr-only">{t("movie.watched", { percent: Math.round(watched) })}</span>
+            </div>
+          )}
           <div className="pt-2 text-sm leading-5" style={{ height: CAPTION_HEIGHT }}>
             <h3 className="truncate font-medium" title={movie.title}>
               {movie.title}
@@ -77,7 +88,7 @@ export function MovieCard({
           <Button
             size="icon-lg"
             className="pointer-events-auto rounded-full"
-            aria-label={t(movie.positionSec && !movie.completed ? "movie.resumeTitle" : "movie.playTitle", {
+            aria-label={t(started ? "movie.resumeTitle" : "movie.playTitle", {
               title: movie.title,
             })}
             disabled={!available}

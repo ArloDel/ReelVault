@@ -236,6 +236,15 @@ const en = {
   "error.PLAYER_FAILED": "The player did not start. Close ReelVault and open it again.",
   "error.SUBTITLE_FAILED": "This subtitle file could not be read.",
   "movie.resumeTitle": "Resume {title}",
+  "home.continue": "Continue Watching",
+  "home.added": "Recently Added",
+  "home.genres": "Popular Genres",
+  "home.seeAll": "See all",
+  "home.moreInfo": "More info",
+  "home.loadFailed": "Home could not be loaded",
+  "carousel.back": "Scroll back: {title}",
+  "carousel.forward": "Scroll forward: {title}",
+  "movie.watched": "{percent}% watched",
 };
 
 const id: typeof en = {
@@ -474,6 +483,15 @@ const id: typeof en = {
   "error.PLAYER_FAILED": "Pemutar tidak mau jalan. Tutup ReelVault, lalu buka lagi.",
   "error.SUBTITLE_FAILED": "File subtitle ini tidak bisa dibaca.",
   "movie.resumeTitle": "Lanjutkan {title}",
+  "home.continue": "Lanjutkan Menonton",
+  "home.added": "Baru Ditambahkan",
+  "home.genres": "Genre Populer",
+  "home.seeAll": "Lihat semua",
+  "home.moreInfo": "Info lengkap",
+  "home.loadFailed": "Beranda tidak bisa dimuat",
+  "carousel.back": "Geser mundur: {title}",
+  "carousel.forward": "Geser maju: {title}",
+  "movie.watched": "{percent}% sudah ditonton",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
