@@ -300,6 +300,23 @@ export const updateSetting = (
 export const getOpenAtLogin = () => call<boolean>("get_open_at_login");
 export const setOpenAtLogin = (on: boolean) => call<void>("set_open_at_login", { on });
 
+export interface StorageInfo {
+  databasePath: string;
+  databaseBytes: number;
+  /** Downloaded pictures. */
+  cachePath: string;
+  cacheBytes: number;
+  lastBackupAt: string | null;
+}
+
+export const getStorageInfo = () => call<StorageInfo>("get_storage_info");
+/** Shows the folder of the downloaded pictures, or of the database, in Explorer. */
+export const openStorageFolder = (cache: boolean) => call<void>("open_storage_folder", { cache });
+export const exportLibrary = (path: string) => call<void>("export_library", { path });
+/** Films of the export that are not in this library are counted and left out. */
+export const importLibrary = (path: string) =>
+  call<{ matched: number; unmatched: number }>("import_library", { path });
+
 /** A film TMDB found for a title. */
 export interface Candidate {
   id: string;
