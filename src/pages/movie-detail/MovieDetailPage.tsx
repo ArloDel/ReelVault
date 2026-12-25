@@ -62,7 +62,7 @@ function Detail({ movie }: { movie: MovieDetail }) {
         <img
           src={convertFileSrc(movie.backdropPath)}
           alt=""
-          className="absolute -inset-x-8 -top-8 -z-10 h-96 w-[calc(100%+4rem)] max-w-none mask-x-from-85% mask-b-from-20% object-cover opacity-40"
+          className="absolute -inset-x-8 -top-8 -z-10 h-96 w-[calc(100%+4rem)] max-w-none mask-x-from-85% mask-b-from-20% object-cover opacity-25 dark:opacity-40"
           onError={(e) => (e.currentTarget.hidden = true)}
         />
       )}
@@ -71,9 +71,9 @@ function Detail({ movie }: { movie: MovieDetail }) {
         <div className="min-w-0 flex-1">
           <h1 className="text-4xl leading-tight font-semibold tracking-tight text-balance break-words">{movie.title}</h1>
           {movie.originalTitle && movie.originalTitle !== movie.title && (
-            <p className="mt-1 text-lg text-muted-foreground">{movie.originalTitle}</p>
+            <p className="mt-1 text-lg text-foreground/80">{movie.originalTitle}</p>
           )}
-          <p className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-muted-foreground tabular-nums">
+          <p className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-foreground/80 tabular-nums">
             {movie.releaseYear && <span>{movie.releaseYear}</span>}
             {movie.runtime !== null && <span>{formatRuntime(movie.runtime)}</span>}
             {movie.rating !== null && (

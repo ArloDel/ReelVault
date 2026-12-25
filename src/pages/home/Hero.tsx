@@ -42,7 +42,7 @@ export function Hero({ movie }: { movie: MovieCard }) {
             />
           )}
           <div className="min-w-0 max-w-xl flex-1">
-            <h2 id="hero-title" className="line-clamp-3 text-shadow-lg text-5xl leading-[1.1] font-semibold tracking-tight text-balance break-words">
+            <h2 id="hero-title" className="line-clamp-3 text-5xl dark:text-shadow-lg leading-[1.1] font-semibold tracking-tight text-balance break-words">
               {movie.title}
             </h2>
             <p className="mt-4 flex flex-wrap gap-x-5 gap-y-1 tabular-nums">
