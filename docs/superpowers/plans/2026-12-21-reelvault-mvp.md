@@ -361,10 +361,10 @@ src/
 - Consumes: `getMovies`, `getContinueWatching`, `listGenres`, `openPlayer`.
 - Produces: `pickHero(movies: MovieCard[], date: Date): MovieCard | null`.
 
-- [ ] Tes gagal: `pickHero` sama sepanjang satu hari, hanya memilih film `available`, dan `null` untuk daftar kosong.
-- [ ] Buat Hero, Continue Watching (bar progres, Resume), Recently Added, Recently Watched, Watchlist, dan genre. Baris kosong tidak tampil. Tiap baris paling banyak 20 film.
-- [ ] Belum ada folder: tampil Welcome. Ikuti `prefers-reduced-motion`.
-- [ ] Tes lulus. Commit `feat: dashboard`.
+- [x] Tes gagal: `pickHero` sama sepanjang satu hari, hanya memilih film `available`, dan `null` untuk daftar kosong.
+- [x] Buat Hero, Continue Watching (bar progres, Resume), Recently Added, Recently Watched, Watchlist, dan genre. Baris kosong tidak tampil. Tiap baris paling banyak 20 film.
+- [x] Belum ada folder: tampil Welcome. Ikuti `prefers-reduced-motion`.
+- [x] Tes lulus. Commit `feat: dashboard`.
 
 ### Task 15: Settings dan export/import
 
