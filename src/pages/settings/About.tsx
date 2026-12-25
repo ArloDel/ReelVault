@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
+import tmdbLogo from "@/assets/tmdb.svg";
 import { Modal } from "@/components/common/Modal";
 import { Button } from "@/components/ui/button";
 import { t } from "@/lib/i18n";
@@ -23,7 +24,10 @@ export function About() {
         hint={
           <span lang="en">This product uses the TMDB API but is not endorsed or certified by TMDB.</span>
         }
-      />
+      >
+        {/* The row already says TMDB. */}
+        <img src={tmdbLogo} alt="" className="w-28" />
+      </Row>
       <Row label="mpv" hint={<Software does="settings.about.mpv" site="github.com/mpv-player/mpv" />}>
         {license}
       </Row>
