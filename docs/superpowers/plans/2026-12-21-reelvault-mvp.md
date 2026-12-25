@@ -375,18 +375,18 @@ src/
 **Interfaces:**
 - Produces: command `export_library(path)`, `import_library(path) -> ImportSummary { matched, unmatched }`, `get_storage_info()`.
 
-- [ ] Tes gagal:
+- [x] Tes gagal:
   - `export_excludes_api_key`
   - `import_matches_by_fingerprint_then_title_and_year`
   - `import_does_not_overwrite_locked_fields`
   - `invalid_file_changes_nothing`: kode `INVALID_IMPORT`
-- [ ] General: buka saat Windows start, tema, bahasa, halaman awal.
-- [ ] Library: folder, scan saat start, scan saat drive kembali, folder dikecualikan, film tersembunyi.
-- [ ] Playback: kecepatan, bahasa subtitle dan audio, perilaku resume (tanya / selalu / tidak), hardware acceleration.
-- [ ] Metadata: nyala/mati, API key (tersamar), refresh semua. Hapus layar API key sementara dari Task 11.
-- [ ] Storage: lokasi database dan cache (tampil dan buka folder, tidak bisa dipindah), ukuran, hapus cache, export/import, waktu backup terakhir.
-- [ ] About: logo TMDB dan teks "This product uses the TMDB API but is not endorsed or certified by TMDB." Tambah lisensi mpv dan FFmpeg.
-- [ ] Tes lulus. Commit `feat: settings`.
+- [x] General: buka saat Windows start, tema, bahasa, halaman awal.
+- [x] Library: folder, scan saat start, scan saat drive kembali, folder dikecualikan, film tersembunyi.
+- [x] Playback: kecepatan, bahasa subtitle dan audio, perilaku resume (tanya / selalu / tidak), hardware acceleration.
+- [x] Metadata: nyala/mati, API key (tersamar), refresh semua. Hapus layar API key sementara dari Task 11.
+- [x] Storage: lokasi database dan cache (tampil dan buka folder, tidak bisa dipindah), ukuran, hapus cache, export/import, waktu backup terakhir.
+- [ ] About: logo TMDB dan teks "This product uses the TMDB API but is not endorsed or certified by TMDB." Tambah lisensi mpv dan FFmpeg. (Teks dan lisensi sudah. Logo menunggu izin unduh.)
+- [x] Tes lulus. Commit `feat: settings`.
 
 ### Task 16: Uji akhir dan installer
 
