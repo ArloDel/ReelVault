@@ -385,7 +385,7 @@ src/
 - [x] Playback: kecepatan, bahasa subtitle dan audio, perilaku resume (tanya / selalu / tidak), hardware acceleration.
 - [x] Metadata: nyala/mati, API key (tersamar), refresh semua. Hapus layar API key sementara dari Task 11.
 - [x] Storage: lokasi database dan cache (tampil dan buka folder, tidak bisa dipindah), ukuran, hapus cache, export/import, waktu backup terakhir.
-- [ ] About: logo TMDB dan teks "This product uses the TMDB API but is not endorsed or certified by TMDB." Tambah lisensi mpv dan FFmpeg. (Teks dan lisensi sudah. Logo menunggu izin unduh.)
+- [x] About: logo TMDB dan teks "This product uses the TMDB API but is not endorsed or certified by TMDB." Tambah lisensi mpv dan FFmpeg.
 - [x] Tes lulus. Commit `feat: settings`.
 
 ### Task 16: Uji akhir dan installer
