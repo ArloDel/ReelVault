@@ -88,10 +88,10 @@ const on =
   (handler: (payload: T) => void): Promise<UnlistenFn> =>
     listen<T>(event, (e) => handler(e.payload));
 
-export const onScanStarted = on<null>("scan_started");
+export const onScanStarted = on<{ automatic: boolean }>("scan_started");
 export const onScanProgress = on<ScanProgress>("scan_progress");
 export const onScanError = on<FolderError>("scan_error");
-export const onScanCompleted = on<{ summary: ScanSummary }>("scan_completed");
+export const onScanCompleted = on<{ summary: ScanSummary; automatic: boolean }>("scan_completed");
 
 /** How the database came up. Rejects with DATABASE_UNAVAILABLE when it could not open at all. */
 export type Startup = "normal" | "restored" | "reset";
