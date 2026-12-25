@@ -11,6 +11,7 @@ pub mod movies;
 pub mod playback;
 pub mod scanner;
 pub mod settings;
+pub mod storage;
 pub mod tmdb;
 pub mod transfer;
 pub mod volume;
@@ -24,6 +25,7 @@ use artwork::Artwork;
 use backup::Startup;
 use error::{AppError, AppResult};
 use metadata::Metadata;
+use storage::{ARTWORK, BACKUPS, DATABASE};
 use tmdb::Servers;
 
 /// Holds the failure too, so the window can explain it instead of never opening.
@@ -38,8 +40,8 @@ fn database_status(status: State<DatabaseStatus>) -> AppResult<Startup> {
 }
 
 async fn start_database(dir: &Path) -> AppResult<(SqlitePool, Startup)> {
-    let backups = dir.join("backups");
-    let (pool, startup) = backup::open_or_recover(&dir.join("reelvault.db"), &backups).await?;
+    let backups = dir.join(BACKUPS);
+    let (pool, startup) = backup::open_or_recover(&dir.join(DATABASE), &backups).await?;
     let background = pool.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(error) = backup::backup_if_due(&background, &backups, chrono::Utc::now()).await {
@@ -96,6 +98,8 @@ pub fn run() {
             settings::commands::update_setting,
             autostart::commands::get_open_at_login,
             autostart::commands::set_open_at_login,
+            storage::commands::get_storage_info,
+            storage::commands::open_storage_folder,
             transfer::commands::export_library,
             transfer::commands::import_library,
         ])
@@ -104,7 +108,7 @@ pub fn run() {
             let status =
                 tauri::async_runtime::block_on(start_database(&dir)).and_then(|(pool, startup)| {
                     app.manage(scanner::commands::scanner(app.handle(), pool.clone())?);
-                    let artwork = Artwork::new(dir.join("artwork"));
+                    let artwork = Artwork::new(dir.join(ARTWORK));
                     app.manage(Metadata::new(pool.clone(), artwork, Servers::default())?);
                     metadata::commands::start(app.handle());
                     app.manage(pool);

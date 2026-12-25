@@ -122,6 +122,14 @@ fn is_corruption_code(code: Option<&str>) -> bool {
         .is_some_and(|c| matches!(c & 0xff, 11 | 26))
 }
 
+/// When the newest backup was made.
+pub fn latest(dir: &Path) -> AppResult<Option<DateTime<Utc>>> {
+    if !dir.exists() {
+        return Ok(None);
+    }
+    Ok(list(dir)?.first().map(|(time, _)| *time))
+}
+
 /// Backups in `dir`, newest first. Other files are ignored.
 fn list(dir: &Path) -> AppResult<Vec<(DateTime<Utc>, PathBuf)>> {
     let mut backups = Vec::new();
