@@ -1,7 +1,8 @@
 import { language, t } from "./i18n";
 import type { Track } from "./mpv";
 
-function languageName(code: string): string | undefined {
+/** A language in the user's own language. */
+export function languageName(code: string): string | undefined {
   try {
     const name = new Intl.DisplayNames([language], { type: "language", fallback: "none" }).of(code);
     // "und" is what files call an unknown language.

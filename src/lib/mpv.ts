@@ -134,6 +134,8 @@ function enqueue(run: () => Promise<unknown>): Promise<void> {
   return done.then(() => {});
 }
 
+export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+
 /** Languages to choose from, with every code that files use for them. */
 export const LANGUAGES: Record<string, string> = {
   ar: "ar,ara",

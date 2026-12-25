@@ -24,6 +24,7 @@ import {
   selectSubtitle,
   setAspect,
   setSpeed,
+  SPEEDS,
   setVolume,
   skip,
   toggleMute,
@@ -34,7 +35,6 @@ import { trackLabels } from "@/lib/trackLabels";
 import { PlayerMenu, PlayerMenuAction } from "./PlayerMenu";
 import { Timeline } from "./Timeline";
 
-const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const ASPECTS = ["original", "fill", "16:9", "4:3", "2.35:1"];
 const SUBTITLE_FILES = ["srt", "ass", "ssa", "vtt"];
 
