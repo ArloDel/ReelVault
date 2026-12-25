@@ -1,4 +1,5 @@
 pub mod artwork;
+pub mod autostart;
 pub mod backup;
 pub mod db;
 pub mod error;
@@ -93,6 +94,8 @@ pub fn run() {
             playback::commands::get_continue_watching,
             settings::commands::get_settings,
             settings::commands::update_setting,
+            autostart::commands::get_open_at_login,
+            autostart::commands::set_open_at_login,
             transfer::commands::export_library,
             transfer::commands::import_library,
         ])
