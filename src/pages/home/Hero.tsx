@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import { Poster } from "@/components/movie-card/Poster";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useMovie } from "@/hooks/useMovies";
+import { useSettings } from "@/hooks/useSettings";
 import type { MovieCard } from "@/lib/api";
 import { formatClock } from "@/lib/format";
 import { t } from "@/lib/i18n";
@@ -21,7 +22,8 @@ export function Hero({ movie }: { movie: MovieCard }) {
   const [broken, setBroken] = useState<string | null>(null);
   const backdrop = detail?.backdropPath && detail.backdropPath !== broken ? detail.backdropPath : null;
   const genres = detail?.genres.slice(0, 3).map((genre) => genre.name);
-  const resumeAt = movie.positionSec && !movie.completed ? movie.positionSec : null;
+  const resumes = useSettings().data?.resume !== "never";
+  const resumeAt = resumes && movie.positionSec && !movie.completed ? movie.positionSec : null;
 
   return (
     <section
@@ -52,7 +54,7 @@ export function Hero({ movie }: { movie: MovieCard }) {
               <Button
                 size="lg"
                 className="px-4"
-                onClick={() => openPlayer({ movieId: movie.id, resume: true, queue: [] })}
+                onClick={() => openPlayer({ movieId: movie.id, resume: resumeAt === null ? undefined : true, queue: [] })}
               >
                 <Play className="fill-current" aria-hidden />
                 {resumeAt === null ? t("detail.play") : t("detail.resume", { time: formatClock(resumeAt) })}

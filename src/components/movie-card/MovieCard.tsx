@@ -3,6 +3,7 @@ import { Bookmark, Heart, Play, Star } from "lucide-react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { useMovieAction } from "@/hooks/useMovies";
+import { useSettings } from "@/hooks/useSettings";
 import type { MovieCard as Movie } from "@/lib/api";
 import { formatRuntime } from "@/lib/format";
 import { errorText, t } from "@/lib/i18n";
@@ -26,6 +27,7 @@ export function MovieCard({
 } & Omit<ComponentProps<typeof Link>, "to">) {
   const action = useMovieAction();
   const openPlayer = useOpenPlayer();
+  const resumes = useSettings().data?.resume !== "never";
   const available = movie.status === "available";
   const runtime = formatRuntime(movie.runtime);
   const started = movie.positionSec !== null && movie.positionSec > 0 && !movie.completed;
@@ -88,11 +90,11 @@ export function MovieCard({
           <Button
             size="icon-lg"
             className="pointer-events-auto rounded-full"
-            aria-label={t(started ? "movie.resumeTitle" : "movie.playTitle", {
+            aria-label={t(started && resumes ? "movie.resumeTitle" : "movie.playTitle", {
               title: movie.title,
             })}
             disabled={!available}
-            onClick={() => openPlayer({ movieId: movie.id, resume: true, queue })}
+            onClick={() => openPlayer({ movieId: movie.id, queue })}
           >
             <Play className="fill-current" aria-hidden />
           </Button>
