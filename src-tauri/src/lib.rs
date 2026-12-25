@@ -11,6 +11,7 @@ pub mod playback;
 pub mod scanner;
 pub mod settings;
 pub mod tmdb;
+pub mod transfer;
 pub mod volume;
 
 use std::path::Path;
