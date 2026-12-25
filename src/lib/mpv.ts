@@ -2,7 +2,7 @@
 // never read with format "node", change properties with the "set" command, never overlap init and destroy.
 import { useSyncExternalStore } from "react";
 import { command, destroy, init, listenEvents, type MpvObservableProperty } from "tauri-plugin-libmpv-api";
-import { language } from "./i18n";
+import { getSettings, type Settings } from "./api";
 
 export interface Track {
   id: number;
@@ -134,6 +134,41 @@ function enqueue(run: () => Promise<unknown>): Promise<void> {
   return done.then(() => {});
 }
 
+/** Languages to choose from, with every code that files use for them. */
+export const LANGUAGES: Record<string, string> = {
+  ar: "ar,ara",
+  de: "de,deu,ger",
+  en: "en,eng",
+  es: "es,spa",
+  fr: "fr,fra,fre",
+  hi: "hi,hin",
+  id: "id,ind,in",
+  it: "it,ita",
+  ja: "ja,jpn",
+  ko: "ko,kor",
+  ms: "ms,msa,may",
+  pt: "pt,por",
+  ru: "ru,rus",
+  th: "th,tha",
+  tr: "tr,tur",
+  vi: "vi,vie",
+  zh: "zh,zho,chi",
+};
+const codes = (language: string) => LANGUAGES[language] ?? language;
+
+/** What the user's settings mean to MPV. */
+export function settingOptions(settings: Settings): Record<string, string | number> {
+  const { audioLanguage, subtitleLanguage, language, hardwareDecoding, playbackSpeed } = settings;
+  return {
+    hwdec: hardwareDecoding ? "auto-safe" : "no",
+    speed: playbackSpeed,
+    ...(audioLanguage !== "file" && { alang: codes(audioLanguage) }),
+    ...(subtitleLanguage === "off"
+      ? { sid: "no" }
+      : { slang: codes(subtitleLanguage === "app" ? language : subtitleLanguage) }),
+  };
+}
+
 let listening: Promise<unknown> | undefined;
 let open = false;
 /** Whether MPV runs. While it does, the plugin closes it before it lets the window close. */
@@ -145,15 +180,13 @@ export function start(): Promise<void> {
     await init({
       initialOptions: {
         vo: "gpu-next",
-        hwdec: "auto-safe",
         "keep-open": "yes",
         "force-window": "yes",
         "osd-level": 0,
         "sub-auto": "exact",
-        // ponytail: subtitles follow the app's language and audio follows the file. Task 15 adds settings for both.
-        slang: language === "id" ? "id,ind,in" : "en,eng",
         "volume-max": 100,
         volume: Number(localStorage.getItem("volume") ?? 100),
+        ...settingOptions(await getSettings()),
       },
       observedProperties: OBSERVED,
     });
