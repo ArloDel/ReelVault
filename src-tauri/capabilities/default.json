@@ -7,7 +7,9 @@
     "core:default",
     "libmpv:default",
     "core:window:allow-set-fullscreen",
+    "core:window:allow-set-theme",
     "core:window:allow-destroy",
-    "dialog:allow-open"
+    "dialog:allow-open",
+    "dialog:allow-save"
   ]
 }

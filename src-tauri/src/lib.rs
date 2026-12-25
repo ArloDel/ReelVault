@@ -1,4 +1,5 @@
 pub mod artwork;
+pub mod autostart;
 pub mod backup;
 pub mod db;
 pub mod error;
@@ -10,7 +11,9 @@ pub mod movies;
 pub mod playback;
 pub mod scanner;
 pub mod settings;
+pub mod storage;
 pub mod tmdb;
+pub mod transfer;
 pub mod volume;
 
 use std::path::Path;
@@ -22,6 +25,7 @@ use artwork::Artwork;
 use backup::Startup;
 use error::{AppError, AppResult};
 use metadata::Metadata;
+use storage::{ARTWORK, BACKUPS, DATABASE};
 use tmdb::Servers;
 
 /// Holds the failure too, so the window can explain it instead of never opening.
@@ -36,8 +40,8 @@ fn database_status(status: State<DatabaseStatus>) -> AppResult<Startup> {
 }
 
 async fn start_database(dir: &Path) -> AppResult<(SqlitePool, Startup)> {
-    let backups = dir.join("backups");
-    let (pool, startup) = backup::open_or_recover(&dir.join("reelvault.db"), &backups).await?;
+    let backups = dir.join(BACKUPS);
+    let (pool, startup) = backup::open_or_recover(&dir.join(DATABASE), &backups).await?;
     let background = pool.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(error) = backup::backup_if_due(&background, &backups, chrono::Utc::now()).await {
@@ -48,8 +52,8 @@ async fn start_database(dir: &Path) -> AppResult<(SqlitePool, Startup)> {
 }
 
 /// At start and when the window is active again: a drive or the internet may be back.
-fn on_return(app: &AppHandle) {
-    scanner::commands::on_return(app);
+fn look_around(app: &AppHandle, starting: bool) {
+    scanner::commands::look_around(app, starting);
     metadata::commands::wake(app);
 }
 
@@ -92,20 +96,26 @@ pub fn run() {
             playback::commands::get_continue_watching,
             settings::commands::get_settings,
             settings::commands::update_setting,
+            autostart::commands::get_open_at_login,
+            autostart::commands::set_open_at_login,
+            storage::commands::get_storage_info,
+            storage::commands::open_storage_folder,
+            transfer::commands::export_library,
+            transfer::commands::import_library,
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
             let status =
                 tauri::async_runtime::block_on(start_database(&dir)).and_then(|(pool, startup)| {
                     app.manage(scanner::commands::scanner(app.handle(), pool.clone())?);
-                    let artwork = Artwork::new(dir.join("artwork"));
+                    let artwork = Artwork::new(dir.join(ARTWORK));
                     app.manage(Metadata::new(pool.clone(), artwork, Servers::default())?);
                     metadata::commands::start(app.handle());
                     app.manage(pool);
                     Ok(startup)
                 });
             app.manage(DatabaseStatus(status.map_err(|error| error.to_string())));
-            on_return(app.handle());
+            look_around(app.handle(), true);
             Ok(())
         })
         .on_page_load(|webview, page| {
@@ -118,7 +128,7 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(true) = event {
-                on_return(window.app_handle());
+                look_around(window.app_handle(), false);
             }
         })
         .run(tauri::generate_context!())

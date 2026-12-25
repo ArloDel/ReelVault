@@ -88,10 +88,10 @@ const on =
   (handler: (payload: T) => void): Promise<UnlistenFn> =>
     listen<T>(event, (e) => handler(e.payload));
 
-export const onScanStarted = on<null>("scan_started");
+export const onScanStarted = on<{ automatic: boolean }>("scan_started");
 export const onScanProgress = on<ScanProgress>("scan_progress");
 export const onScanError = on<FolderError>("scan_error");
-export const onScanCompleted = on<{ summary: ScanSummary }>("scan_completed");
+export const onScanCompleted = on<{ summary: ScanSummary; automatic: boolean }>("scan_completed");
 
 /** How the database came up. Rejects with DATABASE_UNAVAILABLE when it could not open at all. */
 export type Startup = "normal" | "restored" | "reset";
@@ -272,12 +272,50 @@ export interface Settings {
   /** The key itself never leaves the backend. */
   hasTmdbKey: boolean;
   language: "id" | "en";
+  theme: "dark" | "light";
+  /** The page the app opens with. */
+  landingPage: "home" | "movies" | "watchlist" | "favorites";
+  scanOnStart: boolean;
+  /** Scan when a drive is connected again. */
+  scanOnReturn: boolean;
+  playbackSpeed: number;
+  /** A language code, or `file` for the track the file starts with. */
+  audioLanguage: string;
+  /** A language code, `app` for the language of the app, or `off`. */
+  subtitleLanguage: string;
+  /** What Play does with a film that was started. */
+  resume: "always" | "ask" | "never";
+  hardwareDecoding: boolean;
 }
 
 export const getSettings = () => call<Settings>("get_settings");
 /** Null goes back to the default, or removes the key. */
-export const updateSetting = (key: "metadataEnabled" | "tmdbApiKey" | "language", value: string | boolean | null) =>
+export const updateSetting = (
+  key: Exclude<keyof Settings, "hasTmdbKey"> | "tmdbApiKey",
+  value: string | number | boolean | null,
+) =>
   call<void>("update_setting", { key, value });
+
+/** Whether Windows opens the app when the user signs in. */
+export const getOpenAtLogin = () => call<boolean>("get_open_at_login");
+export const setOpenAtLogin = (on: boolean) => call<void>("set_open_at_login", { on });
+
+export interface StorageInfo {
+  databasePath: string;
+  databaseBytes: number;
+  /** Downloaded pictures. */
+  cachePath: string;
+  cacheBytes: number;
+  lastBackupAt: string | null;
+}
+
+export const getStorageInfo = () => call<StorageInfo>("get_storage_info");
+/** Shows the folder of the downloaded pictures, or of the database, in Explorer. */
+export const openStorageFolder = (cache: boolean) => call<void>("open_storage_folder", { cache });
+export const exportLibrary = (path: string) => call<void>("export_library", { path });
+/** Films of the export that are not in this library are counted and left out. */
+export const importLibrary = (path: string) =>
+  call<{ matched: number; unmatched: number }>("import_library", { path });
 
 /** A film TMDB found for a title. */
 export interface Candidate {

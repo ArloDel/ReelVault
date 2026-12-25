@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, LoaderCircle, X } from "lucide-react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
-import { useScan } from "@/hooks/useScan";
+import { isSilent, useScan } from "@/hooks/useScan";
 import { cancelScan, listLibraryFolders } from "@/lib/api";
 import { errorText, t } from "@/lib/i18n";
 
@@ -18,6 +18,8 @@ export function ScanStatus() {
   useEffect(() => {
     if (scan.summary) void queryClient.invalidateQueries();
   }, [scan.summary, queryClient]);
+
+  if (isSilent(scan)) return null;
 
   if (scan.running) {
     return (

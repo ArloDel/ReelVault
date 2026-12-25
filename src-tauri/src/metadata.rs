@@ -290,42 +290,13 @@ impl Metadata {
             .await
     }
 
-    /// Changes one film, merges it with films that turn out to be the same, and saves it.
+    /// Changes one film, see [`change_film`].
     async fn change(&self, movie_id: &str, change: impl FnOnce(&mut Film)) -> AppResult<()> {
         let mut tx = begin_write(&self.pool).await?;
-        let mut film = Film::load(&mut tx, movie_id).await?;
-        let mut old_pictures = vec![film.poster_path.clone(), film.backdrop_path.clone()];
-        change(&mut film);
-
-        let twins: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM movie WHERE tmdb_id = ? AND id <> ?")
-                .bind(&film.tmdb_id)
-                .bind(movie_id)
-                .fetch_all(&mut *tx)
-                .await?;
-        for id in twins {
-            let twin = Film::load(&mut tx, &id).await?;
-            old_pictures.extend([twin.poster_path.clone(), twin.backdrop_path.clone()]);
-            film.absorb(twin);
-            // Watch progress belongs to the file and comes along.
-            sqlx::query("UPDATE media_file SET movie_id = ? WHERE movie_id = ?")
-                .bind(movie_id)
-                .bind(&id)
-                .execute(&mut *tx)
-                .await?;
-            unindex_movie(&mut tx, &id).await?;
-            sqlx::query("DELETE FROM movie WHERE id = ?")
-                .bind(&id)
-                .execute(&mut *tx)
-                .await?;
-        }
-        film.save(&mut tx).await?;
+        let unused = change_film(&mut tx, movie_id, change).await?;
         tx.commit().await?;
-
-        for old in old_pictures.iter().flatten() {
-            if ![&film.poster_path, &film.backdrop_path].contains(&&Some(old.clone())) {
-                self.artwork.remove_custom(old);
-            }
+        for picture in unused {
+            self.artwork.remove_custom(&picture);
         }
         Ok(())
     }
@@ -353,32 +324,71 @@ impl Metadata {
     }
 }
 
+/// Changes one film, merges it with films that turn out to be the same, and saves it.
+/// Returns the pictures it no longer shows.
+pub(crate) async fn change_film(
+    conn: &mut SqliteConnection,
+    movie_id: &str,
+    change: impl FnOnce(&mut Film),
+) -> AppResult<Vec<String>> {
+    let mut film = Film::load(conn, movie_id).await?;
+    let mut old_pictures = vec![film.poster_path.clone(), film.backdrop_path.clone()];
+    change(&mut film);
+
+    let twins: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM movie WHERE tmdb_id = ? AND id <> ?")
+            .bind(&film.tmdb_id)
+            .bind(movie_id)
+            .fetch_all(&mut *conn)
+            .await?;
+    for id in twins {
+        let twin = Film::load(conn, &id).await?;
+        old_pictures.extend([twin.poster_path.clone(), twin.backdrop_path.clone()]);
+        film.absorb(twin);
+        // Watch progress belongs to the file and comes along.
+        sqlx::query("UPDATE media_file SET movie_id = ? WHERE movie_id = ?")
+            .bind(movie_id)
+            .bind(&id)
+            .execute(&mut *conn)
+            .await?;
+        unindex_movie(conn, &id).await?;
+        sqlx::query("DELETE FROM movie WHERE id = ?")
+            .bind(&id)
+            .execute(&mut *conn)
+            .await?;
+    }
+    film.save(conn).await?;
+    let shown = [film.poster_path, film.backdrop_path];
+    old_pictures.retain(|old| !shown.contains(old));
+    Ok(old_pictures.into_iter().flatten().collect())
+}
+
 /// The part of a film that lookups and edits work on.
 #[derive(sqlx::FromRow)]
-struct Film {
-    id: String,
-    title: String,
-    original_title: Option<String>,
-    release_year: Option<i32>,
-    synopsis: Option<String>,
-    runtime: Option<i64>,
-    rating: Option<f64>,
-    genres: Json<Vec<String>>,
-    directors: Json<Vec<String>>,
-    cast: Json<Vec<String>>,
-    poster_path: Option<String>,
-    backdrop_path: Option<String>,
-    tmdb_id: Option<String>,
-    match_state: String,
-    locked: Json<Vec<Field>>,
-    favorited_at: Option<String>,
-    watchlisted_at: Option<String>,
-    hidden_at: Option<String>,
-    created_at: String,
+pub(crate) struct Film {
+    pub id: String,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub release_year: Option<i32>,
+    pub synopsis: Option<String>,
+    pub runtime: Option<i64>,
+    pub rating: Option<f64>,
+    pub genres: Json<Vec<String>>,
+    pub directors: Json<Vec<String>>,
+    pub cast: Json<Vec<String>>,
+    pub poster_path: Option<String>,
+    pub backdrop_path: Option<String>,
+    pub tmdb_id: Option<String>,
+    pub match_state: String,
+    pub locked: Json<Vec<Field>>,
+    pub favorited_at: Option<String>,
+    pub watchlisted_at: Option<String>,
+    pub hidden_at: Option<String>,
+    pub created_at: String,
 }
 
 impl Film {
-    async fn load(conn: &mut SqliteConnection, id: &str) -> AppResult<Self> {
+    pub async fn load(conn: &mut SqliteConnection, id: &str) -> AppResult<Self> {
         sqlx::query_as(
             "SELECT id, title, original_title, release_year, synopsis, runtime, rating,
                 (SELECT json_group_array(g.name) FROM movie_genre mg JOIN genre g ON g.id = mg.genre_id
@@ -519,7 +529,7 @@ impl Film {
     }
 
     /// Takes the edits and locks each field that really changed.
-    fn edit(&mut self, patch: MoviePatch) {
+    pub fn edit(&mut self, patch: MoviePatch) {
         fn put<T: PartialEq>(slot: &mut T, new: Option<T>) -> bool {
             match new {
                 Some(new) if *slot != new => {
@@ -558,7 +568,7 @@ impl Film {
 
 impl MoviePatch {
     /// Tidies the texts and rejects values that cannot be right.
-    fn checked(self) -> AppResult<Self> {
+    pub(crate) fn checked(self) -> AppResult<Self> {
         let text = |text: Option<String>| {
             text.map(|text| text.trim().to_owned())
                 .filter(|text| !text.is_empty())

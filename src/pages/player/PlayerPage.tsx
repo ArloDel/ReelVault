@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, LoaderCircle } from "lucide-react";
+import { ArrowLeft, LoaderCircle, Play, RotateCcw } from "lucide-react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { Control, Controls } from "@/components/player/Controls";
 import { Button } from "@/components/ui/button";
-import { endPlayback, preparePlayback, saveWatchProgress, type AppError, type PlaybackInfo } from "@/lib/api";
+import {
+  endPlayback,
+  getSettings,
+  preparePlayback,
+  saveWatchProgress,
+  type AppError,
+  type PlaybackInfo,
+} from "@/lib/api";
+import { formatClock } from "@/lib/format";
 import { errorText, t } from "@/lib/i18n";
 import {
   isOpen,
@@ -21,7 +29,7 @@ import {
   unload,
   usePlayer,
 } from "@/lib/mpv";
-import { neighbors, useOpenPlayer, type PlayRequest } from "@/lib/playQueue";
+import { neighbors, startOf, useOpenPlayer, type PlayRequest } from "@/lib/playQueue";
 import { cn } from "@/lib/utils";
 
 const HIDE_AFTER = 3000;
@@ -41,6 +49,8 @@ function Player({ request }: { request: PlayRequest }) {
   const [tries, setTries] = useState(0);
   const [film, setFilm] = useState<PlaybackInfo | null>(null);
   const [error, setError] = useState<AppError | null>(null);
+  /** Waits for the user to say where the film starts. */
+  const [question, setQuestion] = useState<{ saved: number; answer: (startSec: number) => void } | null>(null);
   const queryClient = useQueryClient();
   const { mediaId, save } = useProgress();
   const [fullscreen, setFullscreen] = useState(false);
@@ -51,7 +61,7 @@ function Player({ request }: { request: PlayRequest }) {
   const showControls = active || menuOpen || player.paused || player.ended || !player.ready || failure !== null;
   const { prev, next } = neighbors(request.queue, request.movieId);
   const goTo = (movieId: string | undefined) =>
-    movieId ? () => openPlayer({ movieId, resume: true, queue: request.queue }, true) : undefined;
+    movieId ? () => openPlayer({ movieId, queue: request.queue }, true) : undefined;
   const leave = () => void (window.history.state?.idx > 0 ? navigate(-1) : navigate("/movies"));
 
   function toggleFullscreen() {
@@ -73,15 +83,20 @@ function Player({ request }: { request: PlayRequest }) {
     let current = true;
     setError(null);
     // After a failure the film goes on where it stopped, also when it was started over.
-    preparePlayback(request.movieId, request.resume || tries > 0, request.mediaId)
-      .then(async (info) => {
-        if (!current) return;
-        const opened = load(info.path, info.startSec);
-        mediaId.current = info.mediaFileId;
-        setFilm(info);
-        await opened.catch((reason) => {
-          throw { code: "PLAYER_FAILED", message: String(reason) } satisfies AppError;
-        });
+    const resume = tries > 0 || request.resume;
+    const play = (info: PlaybackInfo, startSec: number) => {
+      if (!current) return;
+      setQuestion(null);
+      const opened = load(info.path, startSec);
+      mediaId.current = info.mediaFileId;
+      setFilm(info);
+      opened.catch((reason) => current && setError({ code: "PLAYER_FAILED", message: String(reason) }));
+    };
+    Promise.all([preparePlayback(request.movieId, resume !== false, request.mediaId), getSettings()])
+      .then(([info, settings]) => {
+        const start = startOf(info.startSec, resume, settings.resume);
+        if (start !== "ask") play(info, start);
+        else if (current) setQuestion({ saved: info.startSec, answer: (startSec) => play(info, startSec) });
       })
       .catch((reason: AppError) => current && setError(reason));
     return () => {
@@ -91,6 +106,7 @@ function Player({ request }: { request: PlayRequest }) {
       });
       mediaId.current = null;
       setFilm(null);
+      setQuestion(null);
       unload();
     };
   }, [request, tries, save, mediaId, queryClient]);
@@ -153,7 +169,7 @@ function Player({ request }: { request: PlayRequest }) {
       data-player
       aria-label={film?.title ?? t("player.title")}
       className={cn(
-        "relative h-full overflow-hidden text-white select-none",
+        "dark relative h-full overflow-hidden text-white select-none",
         (!player.ready || failure) && "bg-black",
         !showControls && "cursor-none",
       )}
@@ -169,6 +185,22 @@ function Player({ request }: { request: PlayRequest }) {
           <Button variant="secondary" className="mt-4" onClick={() => setTries(tries + 1)}>
             {t("common.retry")}
           </Button>
+        </div>
+      ) : question ? (
+        <div role="group" aria-labelledby="question" className="absolute inset-0 flex flex-col items-center justify-center px-8 text-center">
+          <h1 id="question" className="text-xl font-semibold tracking-tight">
+            {t("player.askResume")}
+          </h1>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Button size="lg" className="px-4" autoFocus onClick={() => question.answer(question.saved)}>
+              <Play className="fill-current" aria-hidden />
+              {t("detail.resume", { time: formatClock(question.saved) })}
+            </Button>
+            <Button size="lg" className="px-4" variant="secondary" onClick={() => question.answer(0)}>
+              <RotateCcw aria-hidden />
+              {t("detail.playFromStart")}
+            </Button>
+          </div>
         </div>
       ) : (
         !player.ready && (

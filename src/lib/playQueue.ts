@@ -1,13 +1,20 @@
 import { useNavigate } from "react-router";
+import type { Settings } from "./api";
 
 export interface PlayRequest {
   movieId: string;
   /** One of the film's files. Left out, the backend picks the best one that is there. */
   mediaId?: string;
-  /** Go on where the film was left, or start over. */
-  resume: boolean;
+  /** Go on where the film was left, or start over. Left out, the user's settings decide. */
+  resume?: boolean;
   /** Films of the list the user came from, for previous and next. */
   queue: string[];
+}
+
+/** The second to start at, or `ask` when the user wants to choose each time. */
+export function startOf(saved: number, resume: boolean | undefined, setting: Settings["resume"]): number | "ask" {
+  if (resume !== undefined || saved === 0 || setting === "always") return saved;
+  return setting === "ask" ? "ask" : 0;
 }
 
 /** The films before and after this one. */

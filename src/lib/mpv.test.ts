@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { initial, parseTracks, playerReducer, type PlayerEvent } from "./mpv";
+import type { Settings } from "./api";
+import { initial, parseTracks, playerReducer, settingOptions, type PlayerEvent } from "./mpv";
 
 const list = [
   { id: 1, type: "video", codec: "h264", selected: true },
@@ -58,4 +59,31 @@ test("volume and speed stay when another film opens", () => {
 test("jumps are counted, but not the one that opens the film", () => {
   const seek = { event: "seek" };
   expect(run({ event: "loading" }, seek, loaded, seek, seek).jumps).toBe(2);
+});
+
+const settings: Settings = {
+  metadataEnabled: true,
+  hasTmdbKey: false,
+  language: "id",
+  theme: "dark",
+  landingPage: "home",
+  scanOnStart: true,
+  scanOnReturn: true,
+  playbackSpeed: 1,
+  audioLanguage: "file",
+  subtitleLanguage: "app",
+  resume: "always",
+  hardwareDecoding: true,
+};
+
+test("the player starts the way the user set it up", () => {
+  const usual = settingOptions(settings);
+  expect(usual).toEqual({ hwdec: "auto-safe", speed: 1, slang: "id,ind,in" });
+  expect(settingOptions({ ...settings, language: "en" }).slang).toBe("en,eng");
+
+  const changed = { ...settings, hardwareDecoding: false, playbackSpeed: 1.5, audioLanguage: "ja", subtitleLanguage: "off" };
+  expect(settingOptions(changed)).toEqual({ hwdec: "no", speed: 1.5, alang: "ja,jpn", sid: "no" });
+  expect(settingOptions({ ...settings, subtitleLanguage: "ko" }).slang).toBe("ko,kor");
+  // A language this list does not know still works by its own code.
+  expect(settingOptions({ ...settings, subtitleLanguage: "sv" }).slang).toBe("sv");
 });
