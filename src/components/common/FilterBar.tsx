@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
-import { listGenres, type MovieQuery } from "@/lib/api";
+import { useGenres } from "@/hooks/useMovies";
+import type { MovieQuery } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { DECADES, FILTER_KEYS, LENGTHS, RATINGS, RESOLUTIONS, SORTS } from "@/lib/movieFilters";
 
@@ -19,7 +19,7 @@ const currentParams = () => new URLSearchParams(window.location.search);
 export function FilterBar({ base }: { base: MovieQuery }) {
   const defaultSort = base.sort ?? "title_asc";
   const [params, setParams] = useSearchParams();
-  const genres = useQuery({ queryKey: ["genres"], queryFn: listGenres });
+  const genres = useGenres();
 
   function set(key: string, value: string) {
     const next = currentParams();

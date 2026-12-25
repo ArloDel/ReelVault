@@ -1,18 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
 import { Clapperboard } from "lucide-react";
 import { Link } from "react-router";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
 import { Button } from "@/components/ui/button";
-import { listGenres, type AppError } from "@/lib/api";
+import { useGenres } from "@/hooks/useMovies";
 import { errorText, t } from "@/lib/i18n";
 
 /** Every genre in the library. Each one opens the films page with that genre picked. */
 export function GenresPage() {
-  const genres = useQuery<Awaited<ReturnType<typeof listGenres>>, AppError>({
-    queryKey: ["genres"],
-    queryFn: listGenres,
-  });
+  const genres = useGenres();
   return (
     <>
       <h1 className="text-2xl font-semibold tracking-tight">{t("nav.genres")}</h1>

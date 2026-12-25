@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import {
   getMovieDetail,
   getMovies,
+  listGenres,
   type AppError,
   type MovieDetail,
   type MoviePage,
@@ -20,6 +21,11 @@ export function useMovies(query: MovieQuery) {
     // Films show up while a first scan is still going.
     refetchInterval: scan.running ? 5000 : false,
   });
+}
+
+/** Every genre that has a film to show. */
+export function useGenres() {
+  return useQuery<Awaited<ReturnType<typeof listGenres>>, AppError>({ queryKey: ["genres"], queryFn: listGenres });
 }
 
 /** Everything about one film. */
