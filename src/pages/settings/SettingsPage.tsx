@@ -17,6 +17,7 @@ import { errorText, language, t } from "@/lib/i18n";
 import { LANGUAGES, SPEEDS } from "@/lib/mpv";
 import { applyTheme } from "@/lib/preferences";
 import { languageName } from "@/lib/trackLabels";
+import { cn } from "@/lib/utils";
 import { About } from "./About";
 import { Metadata } from "./Metadata";
 import { Storage } from "./Storage";
@@ -105,7 +106,7 @@ function Library() {
   return (
     <Section title="settings.library">
       <Row label={t("settings.folders")} hint={t("settings.foldersHint")}>
-        <Link to="/library" className={buttonVariants({ variant: "outline" })}>
+        <Link to="/library" className={cn(buttonVariants({ variant: "outline" }))}>
           {t("settings.foldersOpen")}
         </Link>
       </Row>

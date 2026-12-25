@@ -4,6 +4,7 @@ import { setMovieDialog } from "@/hooks/useMovieDialog";
 import { useSettings } from "@/hooks/useSettings";
 import type { MovieDetail } from "@/lib/api";
 import { t } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 
 /** Says why a film has no details from TMDB yet, and leads to the way to get them. */
 export function MatchNotice({ movie }: { movie: MovieDetail }) {
@@ -16,7 +17,7 @@ export function MatchNotice({ movie }: { movie: MovieDetail }) {
     <div className="mt-6 flex max-w-prose items-center gap-4 rounded-lg border bg-card/80 px-4 py-3 text-sm">
       <p className="min-w-0 flex-1">{t(`notice.${reason}`)}</p>
       {needsKey ? (
-        <Link to="/settings#tmdb-key" className={buttonVariants({ variant: "outline" })}>
+        <Link to="/settings#tmdb-key" className={cn(buttonVariants({ variant: "outline" }))}>
           {t("notice.no_key.action")}
         </Link>
       ) : (
