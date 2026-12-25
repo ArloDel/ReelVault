@@ -28,7 +28,7 @@ export function PlayerMenu<T extends string | number>({
     <Menu.Root onOpenChange={onOpenChange}>
       <Menu.Trigger render={<Button variant="ghost" size="icon-lg" aria-label={label} title={label} />}>{icon}</Menu.Trigger>
       <Menu.Portal>
-        <Menu.Positioner side="top" align="end" sideOffset={12} className="z-50 outline-none">
+        <Menu.Positioner side="top" align="end" sideOffset={12} className="dark z-50 outline-none">
           <Menu.Popup
             // Focus on the button would make the space bar open this again instead of pausing the film.
             finalFocus={(how) => how === "keyboard"}
