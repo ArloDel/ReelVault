@@ -4,13 +4,14 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import { StartupGate } from "@/components/layout/StartupGate";
 import { t } from "@/lib/i18n";
 import { GenresPage } from "@/pages/genres/GenresPage";
+import { HomePage } from "@/pages/home/HomePage";
 import { LibraryPage } from "@/pages/library/LibraryPage";
 import { MovieDetailPage } from "@/pages/movie-detail/MovieDetailPage";
 import { MoviesPage } from "@/pages/movies/MoviesPage";
 import { PlayerPage } from "@/pages/player/PlayerPage";
 import { WelcomeGate } from "@/pages/welcome/Welcome";
 
-// ponytail: one stand-in for every page. Tasks 14 and 15 replace each use with the real page.
+// ponytail: a stand-in until Task 15 brings the settings page.
 function PlaceholderPage({ title }: { title: string }) {
   return (
     <>
@@ -33,7 +34,7 @@ export default function App() {
               </WelcomeGate>
             }
           >
-            <Route index element={<PlaceholderPage title="nav.home" />} />
+            <Route index element={<HomePage />} />
             <Route
               path="movies"
               element={
