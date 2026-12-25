@@ -1,15 +1,16 @@
 import { useId, useState, type SubmitEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router";
 import { Modal } from "@/components/common/Modal";
 import { Poster } from "@/components/movie-card/Poster";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { setMovieDialog } from "@/hooks/useMovieDialog";
 import { useMovie, useMovieAction } from "@/hooks/useMovies";
 import { applyCandidate, searchCandidates, type AppError, type Candidate, type MovieDetail } from "@/lib/api";
 import { errorText, t } from "@/lib/i18n";
 import { fieldError, toPatch } from "@/lib/metadataForm";
+import { cn } from "@/lib/utils";
 import { inputClass } from "./EditMetadataDialog";
-import { TmdbKeyForm } from "./TmdbKeyForm";
 
 const KEY_ERRORS = ["TMDB_KEY_MISSING", "TMDB_KEY_INVALID"];
 
@@ -103,7 +104,14 @@ function Match({ movie, onClose }: { movie: MovieDetail; onClose: () => void }) 
             {t("match.searching")}
           </p>
         ) : found.error && KEY_ERRORS.includes(found.error.code) ? (
-          <TmdbKeyForm problem={errorText(found.error)} onSaved={() => void found.refetch()} />
+          <div className="p-6">
+            <p role="alert" className="text-sm">
+              {errorText(found.error)}
+            </p>
+            <Link to="/settings#tmdb-key" onClick={onClose} className={cn(buttonVariants(), "mt-4")}>
+              {t("notice.no_key.action")}
+            </Link>
+          </div>
         ) : found.error ? (
           <p role="alert" className="p-6 text-sm text-destructive">
             {errorText(found.error)}
