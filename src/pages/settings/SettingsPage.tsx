@@ -17,6 +17,7 @@ import { errorText, language, t } from "@/lib/i18n";
 import { LANGUAGES, SPEEDS } from "@/lib/mpv";
 import { applyTheme } from "@/lib/preferences";
 import { languageName } from "@/lib/trackLabels";
+import { About } from "./About";
 import { Metadata } from "./Metadata";
 import { Storage } from "./Storage";
 import { Row, Section, SelectSetting, SwitchRow, SwitchSetting } from "./fields";
@@ -52,6 +53,7 @@ export function SettingsPage() {
       <Playback />
       <Metadata />
       <Storage />
+      <About />
     </div>
   );
 }
