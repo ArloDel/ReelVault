@@ -93,6 +93,8 @@ pub fn run() {
             playback::commands::get_continue_watching,
             settings::commands::get_settings,
             settings::commands::update_setting,
+            transfer::commands::export_library,
+            transfer::commands::import_library,
         ])
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;

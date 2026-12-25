@@ -380,6 +380,39 @@ impl SavedProgress {
     }
 }
 
+pub mod commands {
+    use std::path::PathBuf;
+
+    use sqlx::SqlitePool;
+    use tauri::{AppHandle, State};
+
+    use super::ImportSummary;
+    use crate::{
+        error::AppResult,
+        metadata::{self, Metadata},
+        scanner::Scanner,
+    };
+
+    #[tauri::command]
+    pub async fn export_library(pool: State<'_, SqlitePool>, path: PathBuf) -> AppResult<()> {
+        super::export(&pool, &path).await
+    }
+
+    #[tauri::command]
+    pub async fn import_library(
+        app: AppHandle,
+        scanner: State<'_, Scanner>,
+        metadata: State<'_, Metadata>,
+        path: PathBuf,
+    ) -> AppResult<ImportSummary> {
+        // A scan writes the same films, so only one of them may run.
+        let _running = scanner.begin()?;
+        let summary = super::import(&metadata.pool, &metadata.artwork, &path).await?;
+        metadata::commands::wake(&app);
+        Ok(summary)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
