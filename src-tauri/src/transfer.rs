@@ -1,17 +1,21 @@
 use std::path::Path;
 
+use chrono::DateTime;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::{
+    artwork::Artwork,
+    db::begin_write,
     error::{AppError, AppResult},
-    metadata::{Field, Film},
-    scanner::now,
-    volume::local_dir,
+    metadata::{Field, Film, MoviePatch, change_film},
+    scanner::{find_movie, now},
+    volume::{local_dir, local_file},
 };
 
 const FORMAT: &str = "reelvault-library";
 const VERSION: u32 = 1;
+const MAX_SIZE: u64 = 500 * 1024 * 1024;
 
 /// What the user knows about their films, without the films, the pictures, and the settings.
 /// The TMDB key is a setting, so it never gets here.
@@ -66,6 +70,13 @@ struct SavedProgress {
     duration_sec: Option<i64>,
     completed: bool,
     last_watched_at: String,
+}
+
+/// How many films of the file are in this library.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct ImportSummary {
+    pub matched: usize,
+    pub unmatched: usize,
 }
 
 /// Writes everything the user knows about their films to a JSON file.
@@ -178,6 +189,197 @@ impl From<FileRow> for SavedFile {
     }
 }
 
+/// Brings back what an export says about films that are in this library, all of it or nothing.
+pub async fn import(pool: &SqlitePool, artwork: &Artwork, path: &Path) -> AppResult<ImportSummary> {
+    let films = read(path)?;
+    let mut summary = ImportSummary {
+        matched: 0,
+        unmatched: 0,
+    };
+    let mut unused = Vec::new();
+    let mut tx = begin_write(pool).await?;
+    for saved in &films {
+        let Some((movie_id, by_name)) = find(&mut tx, saved).await? else {
+            summary.unmatched += 1;
+            continue;
+        };
+        summary.matched += 1;
+        unused.extend(change_film(&mut tx, &movie_id, |film| film.restore(saved)).await?);
+        // Another copy of the film: its best file goes on where the old one stopped.
+        let stand_in: Option<String> = if by_name {
+            sqlx::query_scalar(
+                "SELECT id FROM media_file WHERE movie_id = ?
+                 ORDER BY width * height DESC NULLS LAST, file_name LIMIT 1",
+            )
+            .bind(&movie_id)
+            .fetch_optional(&mut *tx)
+            .await?
+        } else {
+            None
+        };
+        for file in &saved.files {
+            if let Some(progress) = &file.progress {
+                let known = find_file(&mut tx, file).await?.map(|(id, _)| id);
+                if let Some(id) = known.or_else(|| stand_in.clone()) {
+                    progress.restore(&mut tx, &id).await?;
+                }
+            }
+        }
+    }
+    tx.commit().await?;
+    for picture in unused {
+        artwork.remove_custom(&picture);
+    }
+    Ok(summary)
+}
+
+/// The film an export talks about, and whether only its name gave it away.
+async fn find(conn: &mut SqliteConnection, saved: &SavedFilm) -> AppResult<Option<(String, bool)>> {
+    for file in &saved.files {
+        if let Some((_, movie_id)) = find_file(conn, file).await? {
+            return Ok(Some((movie_id, false)));
+        }
+    }
+    let Some(year) = saved.release_year else {
+        return Ok(None);
+    };
+    for title in [Some(&saved.title), saved.original_title.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(movie_id) = find_movie(conn, title, year).await? {
+            return Ok(Some((movie_id, true)));
+        }
+    }
+    Ok(None)
+}
+
+/// Ids of a file with this content and of its film.
+async fn find_file(
+    conn: &mut SqliteConnection,
+    file: &SavedFile,
+) -> AppResult<Option<(String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT id, movie_id FROM media_file WHERE fingerprint = ? ORDER BY status = 'available' DESC LIMIT 1",
+    )
+    .bind(&file.fingerprint)
+    .fetch_optional(conn)
+    .await?)
+}
+
+/// Reads an export and checks all of it, before anything changes.
+fn read(path: &Path) -> AppResult<Vec<SavedFilm>> {
+    let invalid = || AppError::Known {
+        code: "INVALID_IMPORT",
+        message: "This file is not an export of ReelVault, or it is damaged".into(),
+    };
+    let path = local_file(path)?;
+    // Someone may pick a film by mistake.
+    if std::fs::metadata(&path)?.len() > MAX_SIZE {
+        return Err(invalid());
+    }
+    let export: Export = serde_json::from_slice(&std::fs::read(&path)?).map_err(|_| invalid())?;
+    let good = export.format == FORMAT
+        && export.version == VERSION
+        && export.films.iter().all(SavedFilm::is_valid);
+    good.then_some(export.films).ok_or_else(invalid)
+}
+
+/// Whether this is a time as the database has it. Times are sorted as text there.
+fn is_time(text: &str) -> bool {
+    text.ends_with('Z') && DateTime::parse_from_rfc3339(text).is_ok()
+}
+
+impl SavedFilm {
+    fn is_valid(&self) -> bool {
+        let times = [&self.favorited_at, &self.watchlisted_at, &self.hidden_at];
+        self.patch(&[]).checked().is_ok()
+            && is_time(&self.created_at)
+            && times.into_iter().flatten().all(|time| is_time(time))
+            && self.files.iter().all(|file| {
+                file.progress
+                    .as_ref()
+                    .is_none_or(|p| p.position_sec >= 0 && is_time(&p.last_watched_at))
+            })
+    }
+
+    /// What the export knows, or what the user emptied on purpose, except for the fields to keep.
+    fn patch(&self, keep: &[Field]) -> MoviePatch {
+        let takes = |field, known: bool| {
+            (known || self.locked_fields.contains(&field)) && !keep.contains(&field)
+        };
+        MoviePatch {
+            title: takes(Field::Title, true).then(|| self.title.clone()),
+            original_title: takes(Field::OriginalTitle, self.original_title.is_some())
+                .then(|| self.original_title.clone()),
+            release_year: takes(Field::ReleaseYear, self.release_year.is_some())
+                .then_some(self.release_year),
+            synopsis: takes(Field::Synopsis, self.synopsis.is_some())
+                .then(|| self.synopsis.clone()),
+            runtime: takes(Field::Runtime, self.runtime.is_some()).then_some(self.runtime),
+            rating: takes(Field::Rating, self.rating.is_some()).then_some(self.rating),
+            genres: takes(Field::Genres, !self.genres.is_empty()).then(|| self.genres.clone()),
+            directors: takes(Field::Directors, !self.directors.is_empty())
+                .then(|| self.directors.clone()),
+            cast: takes(Field::Cast, !self.cast.is_empty()).then(|| self.cast.clone()),
+        }
+    }
+}
+
+impl Film {
+    /// Takes over what an export says, except for fields the user locked in this library.
+    fn restore(&mut self, saved: &SavedFilm) {
+        let mut locked = self.locked.0.clone();
+        self.edit(saved.patch(&locked));
+        for field in &saved.locked_fields {
+            if !locked.contains(field) {
+                locked.push(*field);
+            }
+        }
+        self.locked.0 = locked;
+
+        if saved.tmdb_id.is_some() && self.tmdb_id != saved.tmdb_id {
+            self.tmdb_id.clone_from(&saved.tmdb_id);
+            // The export has no pictures. A lookup brings those of this film.
+            self.match_state = "pending".into();
+        } else if saved.match_state == "manual" && self.tmdb_id.is_none() {
+            self.match_state = "manual".into();
+        }
+        for (mine, theirs) in [
+            (&mut self.favorited_at, &saved.favorited_at),
+            (&mut self.watchlisted_at, &saved.watchlisted_at),
+            (&mut self.hidden_at, &saved.hidden_at),
+        ] {
+            if mine.is_none() {
+                mine.clone_from(theirs);
+            }
+        }
+        self.created_at = self.created_at.clone().min(saved.created_at.clone());
+    }
+}
+
+impl SavedProgress {
+    /// The latest visit counts, here or in the export.
+    async fn restore(&self, conn: &mut SqliteConnection, media_id: &str) -> AppResult<()> {
+        sqlx::query(
+            "INSERT INTO watch_progress (media_file_id, position_sec, duration_sec, completed, last_watched_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (media_file_id) DO UPDATE SET position_sec = excluded.position_sec,
+                duration_sec = excluded.duration_sec, completed = excluded.completed,
+                last_watched_at = excluded.last_watched_at
+             WHERE excluded.last_watched_at > last_watched_at",
+        )
+        .bind(media_id)
+        .bind(self.position_sec)
+        .bind(self.duration_sec)
+        .bind(self.completed)
+        .bind(&self.last_watched_at)
+        .execute(conn)
+        .await?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -186,6 +388,8 @@ mod tests {
 
     use super::*;
     use crate::{
+        movies::{get_movies, set_favorite},
+        playback::save_progress,
         scanner::tests::{Library, library},
         settings::{TMDB_API_KEY, update},
     };
@@ -200,6 +404,24 @@ mod tests {
             export(&self.ctx.pool, &path).await.unwrap();
             serde_json::from_slice(&std::fs::read(path).unwrap_or_default()).unwrap_or_default()
         }
+
+        async fn import(&self, content: &[u8]) -> AppResult<ImportSummary> {
+            let path = self.export_path();
+            std::fs::write(&path, content).unwrap();
+            let artwork = Artwork::new(self.dir.path().join("artwork"));
+            import(&self.ctx.pool, &artwork, &path).await
+        }
+
+        async fn run(&self, sql: &'static str) {
+            sqlx::raw_sql(sql).execute(&self.ctx.pool).await.unwrap();
+        }
+
+        async fn text(&self, sql: &'static str) -> Option<String> {
+            sqlx::query_scalar(sql)
+                .fetch_one(&self.ctx.pool)
+                .await
+                .unwrap()
+        }
     }
 
     async fn scanned(files: &[&str]) -> Library {
@@ -210,6 +432,8 @@ mod tests {
         library.scan().await;
         library
     }
+
+    const DUNE: &str = "SELECT id FROM movie WHERE title LIKE 'Dune%'";
 
     #[tokio::test]
     async fn export_excludes_api_key() {
@@ -233,5 +457,129 @@ mod tests {
         assert_eq!(std::fs::read(film).unwrap(), b"Dune (2021).mkv");
         library.export().await;
         assert_eq!(library.export().await["films"][0]["title"], "Dune");
+    }
+
+    #[tokio::test]
+    async fn import_matches_by_fingerprint_then_title_and_year() {
+        let old = scanned(&["dune.mkv", "Heat (1995).mkv", "Gone (2012).mkv"]).await;
+        old.run(
+            "UPDATE movie SET title = 'Dune', release_year = 2021, synopsis = 'Spice.' WHERE title = 'dune';
+             UPDATE movie SET synopsis = 'Coffee.' WHERE title = 'Heat'",
+        )
+        .await;
+        let content = serde_json::to_vec(&old.export().await).unwrap();
+
+        // The same file under a name that says nothing, and another copy of Heat.
+        let new = library().await;
+        std::fs::write(new.dir.path().join("x1.mkv"), "dune.mkv").unwrap();
+        new.write("other/heat 1995 remastered.mkv");
+        new.scan().await;
+        new.run("UPDATE movie SET title = 'HEAT!' WHERE release_year = 1995")
+            .await;
+
+        let summary = new.import(&content).await.unwrap();
+        let expected = ImportSummary {
+            matched: 2,
+            unmatched: 1,
+        };
+        assert_eq!(summary, expected);
+        let films = "SELECT group_concat(title || ':' || synopsis) FROM (SELECT * FROM movie ORDER BY title)";
+        assert_eq!(new.text(films).await.unwrap(), "Dune:Spice.,Heat:Coffee.");
+        // Search finds the film by its new title.
+        let query = serde_json::from_value(json!({ "text": "dune" })).unwrap();
+        assert_eq!(get_movies(&new.ctx.pool, &query).await.unwrap().total, 1);
+    }
+
+    #[tokio::test]
+    async fn import_does_not_overwrite_locked_fields() {
+        let library = scanned(&["Dune (2021).mkv"]).await;
+        library
+            .run("UPDATE movie SET synopsis = 'Theirs.', rating = 5, locked_fields_json = '[\"rating\"]'")
+            .await;
+        let content = serde_json::to_vec(&library.export().await).unwrap();
+        library
+            .run("UPDATE movie SET synopsis = 'Mine.', rating = 9, locked_fields_json = '[\"synopsis\"]'")
+            .await;
+        library.import(&content).await.unwrap();
+        let film = "SELECT synopsis || rating || locked_fields_json FROM movie";
+        assert_eq!(
+            library.text(film).await.unwrap(),
+            // The rating was locked in the export, so it stays locked here.
+            "Mine.5.0[\"synopsis\",\"rating\"]"
+        );
+    }
+
+    #[tokio::test]
+    async fn import_brings_back_what_the_user_did() {
+        let old = scanned(&["Dune (2021).mkv", "Heat (1995).mkv"]).await;
+        let id = old.text(DUNE).await.unwrap();
+        set_favorite(&old.ctx.pool, &id, true).await.unwrap();
+        old.run("UPDATE movie SET hidden_at = '2026-01-01T00:00:00.000Z', tmdb_id = '949', match_state = 'matched' WHERE title = 'Heat'")
+            .await;
+        let file = "SELECT id FROM media_file WHERE file_name LIKE 'Dune%'";
+        save_progress(&old.ctx.pool, &old.text(file).await.unwrap(), 600, None)
+            .await
+            .unwrap();
+        let content = serde_json::to_vec(&old.export().await).unwrap();
+
+        // Heat is the same file. Dune is another copy, so it is found by its name.
+        let new = library().await;
+        new.write("Heat (1995).mkv");
+        new.write("films/Dune (2021).mkv");
+        new.scan().await;
+        new.import(&content).await.unwrap();
+        let dune = "SELECT (favorited_at IS NOT NULL) || ':' || position_sec FROM watch_progress p
+             JOIN media_file f ON f.id = p.media_file_id JOIN movie m ON m.id = f.movie_id WHERE m.title = 'Dune'";
+        assert_eq!(new.text(dune).await.unwrap(), "1:600");
+        // Its poster is not in the export, so the film waits for a lookup.
+        let heat = "SELECT hidden_at || tmdb_id || match_state FROM movie WHERE title = 'Heat'";
+        assert_eq!(
+            new.text(heat).await.unwrap(),
+            "2026-01-01T00:00:00.000Z949pending"
+        );
+
+        // What was watched later on this computer counts.
+        let progress = "SELECT CAST(position_sec AS TEXT) FROM watch_progress";
+        save_progress(&new.ctx.pool, &new.text(file).await.unwrap(), 900, None)
+            .await
+            .unwrap();
+        new.import(&content).await.unwrap();
+        assert_eq!(new.text(progress).await.unwrap(), "900");
+    }
+
+    #[tokio::test]
+    async fn invalid_file_changes_nothing() {
+        let library = scanned(&["Dune (2021).mkv", "Heat (1995).mkv"]).await;
+        library.run("UPDATE movie SET synopsis = 'Old.'").await;
+        let good = library.export().await;
+        library.run("UPDATE movie SET synopsis = 'New.'").await;
+        let broken = |change: &dyn Fn(&mut Value)| {
+            let mut export = good.clone();
+            change(&mut export);
+            serde_json::to_vec(&export).unwrap()
+        };
+        let time = "yesterday";
+        for content in [
+            b"not json".to_vec(),
+            b"{}".to_vec(),
+            serde_json::to_vec(&good).unwrap()[..200].to_vec(),
+            broken(&|e| e["format"] = json!("other")),
+            broken(&|e| e["version"] = json!(2)),
+            // The first film is fine each time. It must not change either.
+            broken(&|e| e["films"][1]["title"] = json!(" ")),
+            broken(&|e| e["films"][1]["rating"] = json!(11)),
+            broken(&|e| e["films"][1]["createdAt"] = json!(time)),
+            broken(&|e| e["films"][1]["favoritedAt"] = json!(time)),
+            broken(&|e| {
+                e["films"][1]["files"][0]["progress"] = json!({
+                    "positionSec": -1, "durationSec": 60, "completed": false, "lastWatchedAt": "2026-01-01T00:00:00Z",
+                })
+            }),
+        ] {
+            let error = library.import(&content).await.unwrap_err();
+            assert_eq!(error.code(), "INVALID_IMPORT");
+        }
+        let synopses = "SELECT group_concat(synopsis) FROM movie";
+        assert_eq!(library.text(synopses).await.unwrap(), "New.,New.");
     }
 }
