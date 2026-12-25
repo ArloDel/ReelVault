@@ -2,24 +2,14 @@ import { Bookmark, Film, Heart, History } from "lucide-react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { StartupGate } from "@/components/layout/StartupGate";
-import { t } from "@/lib/i18n";
 import { GenresPage } from "@/pages/genres/GenresPage";
 import { HomePage } from "@/pages/home/HomePage";
 import { LibraryPage } from "@/pages/library/LibraryPage";
 import { MovieDetailPage } from "@/pages/movie-detail/MovieDetailPage";
 import { MoviesPage } from "@/pages/movies/MoviesPage";
 import { PlayerPage } from "@/pages/player/PlayerPage";
+import { SettingsPage } from "@/pages/settings/SettingsPage";
 import { WelcomeGate } from "@/pages/welcome/Welcome";
-
-// ponytail: a stand-in until Task 15 brings the settings page.
-function PlaceholderPage({ title }: { title: string }) {
-  return (
-    <>
-      <h1 className="text-2xl font-semibold tracking-tight">{t(title)}</h1>
-      <p className="mt-2 text-muted-foreground">{t("page.empty")}</p>
-    </>
-  );
-}
 
 export default function App() {
   return (
@@ -89,7 +79,7 @@ export default function App() {
               }
             />
             <Route path="library" element={<LibraryPage />} />
-            <Route path="settings" element={<PlaceholderPage title="nav.settings" />} />
+            <Route path="settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

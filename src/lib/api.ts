@@ -296,6 +296,10 @@ export const updateSetting = (
 ) =>
   call<void>("update_setting", { key, value });
 
+/** Whether Windows opens the app when the user signs in. */
+export const getOpenAtLogin = () => call<boolean>("get_open_at_login");
+export const setOpenAtLogin = (on: boolean) => call<void>("set_open_at_login", { on });
+
 /** A film TMDB found for a title. */
 export interface Candidate {
   id: string;
