@@ -26,6 +26,7 @@ use crate::{
     ffprobe::ProbeInfo,
     filename::{ParsedName, normalize_title, parse_name},
     library::{is_within, path_from_root, text},
+    settings::settings,
     volume::{Volumes, resolve},
 };
 
@@ -474,6 +475,36 @@ pub async fn refresh_availability(ctx: &ScanContext) -> AppResult<Vec<String>> {
         }
     }
     Ok(back)
+}
+
+/// Folders to scan without being asked, now that the app starts or its window is active again.
+pub async fn due_for_scan(ctx: &ScanContext, starting: bool) -> AppResult<Vec<String>> {
+    let back = refresh_availability(ctx).await?;
+    let settings = settings(&ctx.pool).await?;
+    if starting && settings.scan_on_start {
+        // Drives that are away were just marked. Scanning them would only give an error.
+        let folders: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT id, volume_id, rel_path FROM library_folder
+             WHERE removed_at IS NULL AND is_enabled = 1 ORDER BY name",
+        )
+        .fetch_all(&ctx.pool)
+        .await?;
+        return Ok(folders
+            .into_iter()
+            .filter(|(_, volume_id, path)| resolve(&*ctx.volumes, volume_id, path).is_some())
+            .map(|(id, ..)| id)
+            .collect());
+    }
+    if settings.scan_on_return {
+        return Ok(back);
+    }
+    for id in back {
+        sqlx::query("UPDATE media_file SET status = 'available' WHERE library_folder_id = ? AND status = 'offline'")
+            .bind(id)
+            .execute(&ctx.pool)
+            .await?;
+    }
+    Ok(Vec::new())
 }
 
 /// A file the user may need to fix: gone from its drive, or unreadable by FFprobe.
@@ -966,21 +997,28 @@ pub mod commands {
         }))
     }
 
+    /// `automatic` scans were not asked for, so the window says less about them.
+    #[derive(Clone, Serialize)]
+    struct Started {
+        automatic: bool,
+    }
+
     #[derive(Clone, Serialize)]
     struct Completed {
         summary: ScanSummary,
+        automatic: bool,
     }
 
-    fn start(app: AppHandle, running: Running, targets: Vec<Option<String>>) {
+    fn start(app: AppHandle, running: Running, targets: Vec<Option<String>>, automatic: bool) {
         tauri::async_runtime::spawn(async move {
             let _running = running;
             let ctx = app.state::<Scanner>().ctx.clone();
-            let _ = app.emit("scan_started", ());
+            let _ = app.emit("scan_started", Started { automatic });
             let (summary, errors) = super::run(&ctx, targets).await;
             for error in errors {
                 let _ = app.emit("scan_error", error);
             }
-            let _ = app.emit("scan_completed", Completed { summary });
+            let _ = app.emit("scan_completed", Completed { summary, automatic });
             metadata::commands::wake(&app);
         });
     }
@@ -992,7 +1030,7 @@ pub mod commands {
         scanner: State<Scanner>,
         folder_id: Option<String>,
     ) -> AppResult<()> {
-        start(app, scanner.begin()?, vec![folder_id]);
+        start(app, scanner.begin()?, vec![folder_id], false);
         Ok(())
     }
 
@@ -1011,20 +1049,21 @@ pub mod commands {
         super::refresh_availability(&scanner.ctx).await
     }
 
-    /// At start and when the window is active again: marks drives that left, and scans those
-    /// that came back.
-    pub fn on_return(app: &AppHandle) {
+    /// At start and when the window is active again: marks drives that left, and scans what the
+    /// user wants scanned unasked.
+    pub fn look_around(app: &AppHandle, starting: bool) {
         if app.try_state::<Scanner>().is_none() {
             return;
         }
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let scanner = app.state::<Scanner>();
-            match super::refresh_availability(&scanner.ctx).await {
-                Ok(back) if !back.is_empty() => {
+            match super::due_for_scan(&scanner.ctx, starting).await {
+                Ok(due) if !due.is_empty() => {
                     // ponytail: a scan already running is left alone; the next return catches up.
                     if let Ok(running) = scanner.begin() {
-                        start(app.clone(), running, back.into_iter().map(Some).collect());
+                        let targets = due.into_iter().map(Some).collect();
+                        start(app.clone(), running, targets, true);
                     }
                 }
                 Ok(_) => {}
@@ -1060,6 +1099,7 @@ pub(crate) mod tests {
         db::test_pool,
         error::AppError,
         library::{add_folder, exclude_folder, remove_folder, set_enabled},
+        settings::{SCAN_ON_RETURN, SCAN_ON_START, set_setting},
         volume::{WindowsVolumes, local_dir, local_file},
     };
 
@@ -1741,6 +1781,35 @@ pub(crate) mod tests {
             refresh_availability(&lib.ctx).await.unwrap().is_empty(),
             "nothing left to bring back"
         );
+    }
+
+    #[tokio::test]
+    async fn settings_say_which_folders_are_scanned_unasked() {
+        let mut lib = library().await;
+        lib.write("Dune (2021).mkv");
+        lib.scan().await;
+        let folder = [lib.folder_id.clone()];
+        let drive = Arc::new(Unpluggable(AtomicBool::new(true)));
+        lib.ctx.volumes = drive.clone();
+        let set = async |key, on: bool| set_setting(&lib.ctx.pool, key, &on).await.unwrap();
+        assert_eq!(due_for_scan(&lib.ctx, true).await.unwrap(), folder);
+        assert!(due_for_scan(&lib.ctx, false).await.unwrap().is_empty());
+
+        set(SCAN_ON_START, false).await;
+        assert!(due_for_scan(&lib.ctx, true).await.unwrap().is_empty());
+
+        // A start without the drive is no reason for an error message.
+        set(SCAN_ON_START, true).await;
+        drive.0.store(false, Ordering::Relaxed);
+        assert!(due_for_scan(&lib.ctx, true).await.unwrap().is_empty());
+        assert_eq!(lib.files().await[0].1, "offline");
+        drive.0.store(true, Ordering::Relaxed);
+        assert_eq!(due_for_scan(&lib.ctx, false).await.unwrap(), folder);
+
+        // Without a scan, the films are still marked as back.
+        set(SCAN_ON_RETURN, false).await;
+        assert!(due_for_scan(&lib.ctx, false).await.unwrap().is_empty());
+        assert_eq!(lib.files().await[0].1, "available");
     }
 
     async fn media_id(lib: &Library) -> String {

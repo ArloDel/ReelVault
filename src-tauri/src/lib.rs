@@ -49,8 +49,8 @@ async fn start_database(dir: &Path) -> AppResult<(SqlitePool, Startup)> {
 }
 
 /// At start and when the window is active again: a drive or the internet may be back.
-fn on_return(app: &AppHandle) {
-    scanner::commands::on_return(app);
+fn look_around(app: &AppHandle, starting: bool) {
+    scanner::commands::look_around(app, starting);
     metadata::commands::wake(app);
 }
 
@@ -108,7 +108,7 @@ pub fn run() {
                     Ok(startup)
                 });
             app.manage(DatabaseStatus(status.map_err(|error| error.to_string())));
-            on_return(app.handle());
+            look_around(app.handle(), true);
             Ok(())
         })
         .on_page_load(|webview, page| {
@@ -121,7 +121,7 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(true) = event {
-                on_return(window.app_handle());
+                look_around(window.app_handle(), false);
             }
         })
         .run(tauri::generate_context!())
