@@ -726,20 +726,10 @@ async fn find_or_add_movie(
     name: &ParsedName,
     runtime: Option<i64>,
 ) -> AppResult<String> {
-    if let Some(year) = name.year {
-        let key = normalize_title(&name.title);
-        let films: Vec<(String, String, Option<String>)> =
-            sqlx::query_as("SELECT id, title, original_title FROM movie WHERE release_year = ?")
-                .bind(year)
-                .fetch_all(&mut *conn)
-                .await?;
-        let same = |title: &str| normalize_title(title) == key;
-        if let Some((id, ..)) = films
-            .into_iter()
-            .find(|(_, title, original)| same(title) || original.as_deref().is_some_and(same))
-        {
-            return Ok(id);
-        }
+    if let Some(year) = name.year
+        && let Some(id) = find_movie(conn, &name.title, year).await?
+    {
+        return Ok(id);
     }
     let id = uuid::Uuid::new_v4().to_string();
     let now = now();
@@ -756,6 +746,25 @@ async fn find_or_add_movie(
     .await?;
     reindex_movie(conn, &id).await?;
     Ok(id)
+}
+
+/// The film of a year that has this title, or had it before it was translated.
+pub(crate) async fn find_movie(
+    conn: &mut SqliteConnection,
+    title: &str,
+    year: i32,
+) -> AppResult<Option<String>> {
+    let key = normalize_title(title);
+    let films: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT id, title, original_title FROM movie WHERE release_year = ?")
+            .bind(year)
+            .fetch_all(conn)
+            .await?;
+    let same = |title: &str| normalize_title(title) == key;
+    Ok(films
+        .into_iter()
+        .find(|(_, title, original)| same(title) || original.as_deref().is_some_and(same))
+        .map(|(id, ..)| id))
 }
 
 /// Title and year from the file name, or from its folder when that is named like `Dune (2021)`.
