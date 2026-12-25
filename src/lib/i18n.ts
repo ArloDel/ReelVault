@@ -245,6 +245,7 @@ const en = {
   "carousel.back": "Scroll back: {title}",
   "carousel.forward": "Scroll forward: {title}",
   "movie.watched": "{percent}% watched",
+  "player.askResume": "Where do you want to start?",
 };
 
 const id: typeof en = {
@@ -492,6 +493,7 @@ const id: typeof en = {
   "carousel.back": "Geser mundur: {title}",
   "carousel.forward": "Geser maju: {title}",
   "movie.watched": "{percent}% sudah ditonton",
+  "player.askResume": "Mau mulai dari mana?",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
