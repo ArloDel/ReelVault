@@ -458,8 +458,8 @@ pub async fn scan_library(
 }
 
 /// Marks files on drives that went away as `offline`. Returns the folders whose drive came back,
-/// which need a scan.
-pub async fn refresh_availability(ctx: &ScanContext) -> AppResult<Vec<String>> {
+/// which need a scan, and whether any file was marked.
+pub async fn refresh_availability(ctx: &ScanContext) -> AppResult<(Vec<String>, bool)> {
     let folders: Vec<(String, String, String, bool)> = sqlx::query_as(
         "SELECT id, volume_id, rel_path,
             EXISTS (SELECT 1 FROM media_file WHERE library_folder_id = library_folder.id AND status = 'offline')
@@ -468,6 +468,7 @@ pub async fn refresh_availability(ctx: &ScanContext) -> AppResult<Vec<String>> {
     .fetch_all(&ctx.pool)
     .await?;
     let mut back = Vec::new();
+    let mut changed = false;
     for (id, volume_id, folder_path, has_offline) in folders {
         match resolve(&*ctx.volumes, &volume_id, &folder_path) {
             Some(root) if root.is_dir() => {
@@ -478,21 +479,23 @@ pub async fn refresh_availability(ctx: &ScanContext) -> AppResult<Vec<String>> {
             // A folder gone from a drive that is here waits for its scan.
             Some(_) => {}
             None => {
-                sqlx::query(
+                let marked = sqlx::query(
                     "UPDATE media_file SET status = 'offline' WHERE library_folder_id = ? AND status = 'available'",
                 )
                 .bind(&id)
                 .execute(&ctx.pool)
                 .await?;
+                changed |= marked.rows_affected() > 0;
             }
         }
     }
-    Ok(back)
+    Ok((back, changed))
 }
 
-/// Folders to scan without being asked, now that the app starts or its window is active again.
-pub async fn due_for_scan(ctx: &ScanContext, starting: bool) -> AppResult<Vec<String>> {
-    let back = refresh_availability(ctx).await?;
+/// Folders to scan without being asked, now that the app starts or its window is active again, and
+/// whether any file was marked as away or back.
+pub async fn due_for_scan(ctx: &ScanContext, starting: bool) -> AppResult<(Vec<String>, bool)> {
+    let (back, changed) = refresh_availability(ctx).await?;
     let settings = settings(&ctx.pool).await?;
     if starting && settings.scan_on_start {
         // Drives that are away were just marked. Scanning them would only give an error.
@@ -502,22 +505,24 @@ pub async fn due_for_scan(ctx: &ScanContext, starting: bool) -> AppResult<Vec<St
         )
         .fetch_all(&ctx.pool)
         .await?;
-        return Ok(folders
+        let due = folders
             .into_iter()
             .filter(|(_, volume_id, path)| resolve(&*ctx.volumes, volume_id, path).is_some())
             .map(|(id, ..)| id)
-            .collect());
+            .collect();
+        return Ok((due, changed));
     }
     if settings.scan_on_return {
-        return Ok(back);
+        return Ok((back, changed));
     }
+    let changed = changed || !back.is_empty();
     for id in back {
         sqlx::query("UPDATE media_file SET status = 'available' WHERE library_folder_id = ? AND status = 'offline'")
             .bind(id)
             .execute(&ctx.pool)
             .await?;
     }
-    Ok(Vec::new())
+    Ok((Vec::new(), changed))
 }
 
 /// A file the user may need to fix: gone from its drive, or unreadable by FFprobe.
@@ -1059,7 +1064,7 @@ pub mod commands {
     /// Returns the folders whose drive came back.
     #[tauri::command]
     pub async fn refresh_availability(scanner: State<'_, Scanner>) -> AppResult<Vec<String>> {
-        super::refresh_availability(&scanner.ctx).await
+        Ok(super::refresh_availability(&scanner.ctx).await?.0)
     }
 
     /// At start and when the window is active again: marks drives that left, and scans what the
@@ -1071,16 +1076,21 @@ pub mod commands {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let scanner = app.state::<Scanner>();
-            match super::due_for_scan(&scanner.ctx, starting).await {
-                Ok(due) if !due.is_empty() => {
-                    // ponytail: a scan already running is left alone; the next return catches up.
-                    if let Ok(running) = scanner.begin() {
-                        let targets = due.into_iter().map(Some).collect();
-                        start(app.clone(), running, targets, true);
+            let due = match super::due_for_scan(&scanner.ctx, starting).await {
+                Ok((due, changed)) => {
+                    if changed {
+                        let _ = app.emit("availability_changed", ());
                     }
+                    due
                 }
-                Ok(_) => {}
-                Err(error) => eprintln!("drive check failed: {error}"),
+                Err(error) => return eprintln!("drive check failed: {error}"),
+            };
+            // ponytail: a scan already running is left alone; the next return catches up.
+            if !due.is_empty()
+                && let Ok(running) = scanner.begin()
+            {
+                let targets = due.into_iter().map(Some).collect();
+                start(app.clone(), running, targets, true);
             }
         });
     }
@@ -1815,20 +1825,40 @@ pub(crate) mod tests {
         lib.scan().await;
         let drive = Arc::new(Unpluggable(AtomicBool::new(false)));
         lib.ctx.volumes = drive.clone();
-        assert!(refresh_availability(&lib.ctx).await.unwrap().is_empty());
+        assert!(refresh_availability(&lib.ctx).await.unwrap().0.is_empty());
         assert_eq!(lib.files().await[0].1, "offline");
 
         drive.0.store(true, Ordering::Relaxed);
         assert_eq!(
-            refresh_availability(&lib.ctx).await.unwrap(),
+            refresh_availability(&lib.ctx).await.unwrap().0,
             [lib.folder_id.clone()]
         );
         lib.scan().await;
         assert_eq!(lib.files().await[0].1, "available");
         assert!(
-            refresh_availability(&lib.ctx).await.unwrap().is_empty(),
+            refresh_availability(&lib.ctx).await.unwrap().0.is_empty(),
             "nothing left to bring back"
         );
+    }
+
+    #[tokio::test]
+    async fn a_look_around_tells_whether_any_file_changed() {
+        let mut lib = library().await;
+        set_setting(&lib.ctx.pool, SCAN_ON_RETURN, &false)
+            .await
+            .unwrap();
+        lib.write("Dune (2021).mkv");
+        lib.scan().await;
+        let drive = Arc::new(Unpluggable(AtomicBool::new(true)));
+        lib.ctx.volumes = drive.clone();
+        let changed = async || due_for_scan(&lib.ctx, false).await.unwrap().1;
+        assert!(!changed().await, "nothing happened");
+        drive.0.store(false, Ordering::Relaxed);
+        assert!(changed().await, "the drive left");
+        assert!(!changed().await, "it is still away");
+        drive.0.store(true, Ordering::Relaxed);
+        assert!(changed().await, "it came back");
+        assert!(!changed().await, "it is still here");
     }
 
     #[tokio::test]
@@ -1840,23 +1870,23 @@ pub(crate) mod tests {
         let drive = Arc::new(Unpluggable(AtomicBool::new(true)));
         lib.ctx.volumes = drive.clone();
         let set = async |key, on: bool| set_setting(&lib.ctx.pool, key, &on).await.unwrap();
-        assert_eq!(due_for_scan(&lib.ctx, true).await.unwrap(), folder);
-        assert!(due_for_scan(&lib.ctx, false).await.unwrap().is_empty());
+        assert_eq!(due_for_scan(&lib.ctx, true).await.unwrap().0, folder);
+        assert!(due_for_scan(&lib.ctx, false).await.unwrap().0.is_empty());
 
         set(SCAN_ON_START, false).await;
-        assert!(due_for_scan(&lib.ctx, true).await.unwrap().is_empty());
+        assert!(due_for_scan(&lib.ctx, true).await.unwrap().0.is_empty());
 
         // A start without the drive is no reason for an error message.
         set(SCAN_ON_START, true).await;
         drive.0.store(false, Ordering::Relaxed);
-        assert!(due_for_scan(&lib.ctx, true).await.unwrap().is_empty());
+        assert!(due_for_scan(&lib.ctx, true).await.unwrap().0.is_empty());
         assert_eq!(lib.files().await[0].1, "offline");
         drive.0.store(true, Ordering::Relaxed);
-        assert_eq!(due_for_scan(&lib.ctx, false).await.unwrap(), folder);
+        assert_eq!(due_for_scan(&lib.ctx, false).await.unwrap().0, folder);
 
         // Without a scan, the films are still marked as back.
         set(SCAN_ON_RETURN, false).await;
-        assert!(due_for_scan(&lib.ctx, false).await.unwrap().is_empty());
+        assert!(due_for_scan(&lib.ctx, false).await.unwrap().0.is_empty());
         assert_eq!(lib.files().await[0].1, "available");
     }
 
