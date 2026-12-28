@@ -36,6 +36,8 @@ pub const VIDEO_EXTENSIONS: [&str; 7] = ["mp4", "mkv", "avi", "mov", "wmv", "web
 const BATCH: usize = 50;
 /// Files probed at the same time.
 const PROBES: usize = 2;
+/// Reading fails at once when a drive is pulled out, but Windows still lists it for a moment.
+const DRIVE_LEAVES: Duration = Duration::from_secs(1);
 /// Bytes read from each end of a file for its fingerprint.
 const CHUNK: u64 = 64 * 1024;
 const PROGRESS_EVERY: Duration = Duration::from_millis(200);
@@ -194,6 +196,9 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
             .iter()
             .any(|(_, _, read, _, probe)| read.is_err() || matches!(probe, Some(Err(_))))
         {
+            // ponytail: a fixed second, which each batch with a broken file pays too. Watch for
+            // Windows' own device messages if a drive ever takes longer to go.
+            tokio::time::sleep(DRIVE_LEAVES).await;
             reachable_root(ctx, folder_id, &volume_id, &folder_path).await?;
         }
 
@@ -1632,7 +1637,12 @@ pub(crate) mod tests {
         let probed = lib.probed.clone();
         let unplugged = drive.clone();
         lib.ctx.probe = Arc::new(move |_| {
-            unplugged.0.store(false, Ordering::Relaxed);
+            let unplugged = unplugged.clone();
+            // Reading fails at once. Windows drops the drive letter a little later.
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                unplugged.0.store(false, Ordering::Relaxed);
+            });
             probed.lock().unwrap().push(String::new());
             // What FFprobe says about a file it can no longer reach.
             Box::pin(async { Err(known("PROBE_FAILED", "No such file".into())) })
