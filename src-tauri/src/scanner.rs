@@ -187,7 +187,15 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
             .iter()
             .map(|(id, found)| inspect(ctx, &root, id.clone(), found.clone()))
             .collect();
-        let inspected: Vec<_> = stream::iter(inspections).buffered(PROBES).collect().await;
+        let inspected: Vec<Inspected> = stream::iter(inspections).buffered(PROBES).collect().await;
+        // A drive that was pulled out makes good files look broken. They would stay that way,
+        // because the next scan sees them unchanged.
+        if inspected
+            .iter()
+            .any(|(_, _, read, _, probe)| read.is_err() || matches!(probe, Some(Err(_))))
+        {
+            reachable_root(ctx, folder_id, &volume_id, &folder_path).await?;
+        }
 
         let mut tx = begin_write(&ctx.pool).await?;
         for (id, found, fingerprint, moved_from, probe) in inspected {
@@ -1610,6 +1618,36 @@ pub(crate) mod tests {
         assert_eq!(error.code(), "DRIVE_OFFLINE");
         let statuses: Vec<String> = lib.files().await.into_iter().map(|f| f.1).collect();
         assert!(statuses.iter().all(|s| s == "offline"), "{statuses:?}");
+    }
+
+    #[tokio::test]
+    async fn drive_removed_mid_scan_does_not_brand_files_as_broken() {
+        let mut lib = library().await;
+        for n in 0..BATCH * 2 {
+            lib.write(&format!("Film {n} (2001).mkv"));
+        }
+        let drive = Arc::new(Unpluggable(AtomicBool::new(true)));
+        lib.ctx.volumes = drive.clone();
+        let probe = lib.ctx.probe.clone();
+        let probed = lib.probed.clone();
+        let unplugged = drive.clone();
+        lib.ctx.probe = Arc::new(move |_| {
+            unplugged.0.store(false, Ordering::Relaxed);
+            probed.lock().unwrap().push(String::new());
+            // What FFprobe says about a file it can no longer reach.
+            Box::pin(async { Err(known("PROBE_FAILED", "No such file".into())) })
+        });
+
+        let error = scan_folder(&lib.ctx, &lib.folder_id).await.unwrap_err();
+        assert_eq!(error.code(), "DRIVE_OFFLINE");
+        assert_eq!(lib.probed.lock().unwrap().len(), BATCH, "stops right away");
+
+        drive.0.store(true, Ordering::Relaxed);
+        lib.ctx.probe = probe;
+        lib.scan().await;
+        let problems = problem_files(&lib.ctx.pool, &lib.folder_id).await.unwrap();
+        assert_eq!(problems, []);
+        assert_eq!(lib.count("media_file").await, BATCH as i64 * 2);
     }
 
     #[tokio::test]
