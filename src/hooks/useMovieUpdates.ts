@@ -1,10 +1,10 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { onMovieUpdated } from "@/lib/api";
+import { onAvailabilityChanged, onMovieUpdated } from "@/lib/api";
 
 const LIST_DELAY = 3000;
 
-/** Shows what a background lookup found, whichever page is open. */
+/** Shows what a background lookup or drive check found, whichever page is open. */
 export function useMovieUpdates() {
   const queryClient = useQueryClient();
   useEffect(() => {
@@ -17,9 +17,11 @@ export function useMovieUpdates() {
         for (const key of ["movies", "genres"]) void queryClient.invalidateQueries({ queryKey: [key] });
       }, LIST_DELAY);
     });
+    const drives = onAvailabilityChanged(() => void queryClient.invalidateQueries());
     return () => {
       clearTimeout(timer);
       void listening.then((stop) => stop());
+      void drives.then((stop) => stop());
     };
   }, [queryClient]);
 }

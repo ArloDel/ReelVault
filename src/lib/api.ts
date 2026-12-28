@@ -92,6 +92,8 @@ export const onScanStarted = on<{ automatic: boolean }>("scan_started");
 export const onScanProgress = on<ScanProgress>("scan_progress");
 export const onScanError = on<FolderError>("scan_error");
 export const onScanCompleted = on<{ summary: ScanSummary; automatic: boolean }>("scan_completed");
+/** A drive left or came back, so films changed their status. */
+export const onAvailabilityChanged = on<null>("availability_changed");
 
 /** How the database came up. Rejects with DATABASE_UNAVAILABLE when it could not open at all. */
 export type Startup = "normal" | "restored" | "reset";
