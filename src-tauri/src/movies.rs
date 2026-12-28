@@ -166,8 +166,6 @@ pub async fn list_hidden(pool: &SqlitePool) -> AppResult<Vec<MovieCard>> {
 }
 
 async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<MoviePage> {
-    let count = sqlx::query_scalar(matching_films!("SELECT count(*)", ""));
-    let total = bind_filters!(count, query, hidden).fetch_one(pool).await?;
     let page = sqlx::query_as(matching_films!(
         "SELECT m.id, m.title, m.release_year, m.runtime, m.rating, m.poster_path,
             (SELECT f.status FROM live f WHERE f.movie_id = m.id
@@ -189,13 +187,20 @@ async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<
             m.title COLLATE NOCASE, m.release_year, m.id
          LIMIT ?16 OFFSET ?17"
     ));
-    let items = bind_filters!(page, query, hidden)
+    let items: Vec<MovieCard> = bind_filters!(page, query, hidden)
         .bind(query.sort)
         // SQLite reads a negative limit as none.
         .bind(query.limit.unwrap_or(-1))
         .bind(query.offset)
         .fetch_all(pool)
         .await?;
+    let total = if query.limit.is_none() && query.offset == 0 {
+        // Nothing was cut off. Counting would find every film a second time.
+        items.len() as i64
+    } else {
+        let count = sqlx::query_scalar(matching_films!("SELECT count(*)", ""));
+        bind_filters!(count, query, hidden).fetch_one(pool).await?
+    };
     Ok(MoviePage { items, total })
 }
 
