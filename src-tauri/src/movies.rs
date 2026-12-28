@@ -91,22 +91,30 @@ pub struct MoviePage {
 }
 
 /// `$select`, then the films that match, then `$rest`. `live` holds the files of folders that are
-/// still in the library; `p` is the progress of the file watched last.
+/// still in the library; `best` ranks the best file of each film with one, `p` is the progress of
+/// the file watched last. Both are gathered once: looking them up per film is slow on a full list.
 macro_rules! matching_films {
     ($select:literal, $rest:literal) => {
         concat!(
             "WITH live AS NOT MATERIALIZED (
                 SELECT f.* FROM media_file f JOIN library_folder lf ON lf.id = f.library_folder_id
                 WHERE lf.removed_at IS NULL
+             ),
+             best AS MATERIALIZED (
+                SELECT movie_id, min(CASE status WHEN 'available' THEN 0 WHEN 'offline' THEN 1 ELSE 2 END) AS rank
+                FROM live GROUP BY movie_id
+             ),
+             -- SQLite takes the other columns from the row that has the max.
+             last AS MATERIALIZED (
+                SELECT f.movie_id, w.media_file_id, w.position_sec, w.duration_sec, w.completed,
+                    max(w.last_watched_at) AS last_watched_at
+                FROM watch_progress w CROSS JOIN live f ON f.id = w.media_file_id GROUP BY f.movie_id
              ) ",
             $select,
             " FROM movie m
-             LEFT JOIN watch_progress p ON p.media_file_id = (
-                SELECT f.id FROM live f JOIN watch_progress w ON w.media_file_id = f.id
-                WHERE f.movie_id = m.id ORDER BY w.last_watched_at DESC LIMIT 1
-             )
+             JOIN best ON best.movie_id = m.id
+             LEFT JOIN last p ON p.movie_id = m.id
              WHERE (m.hidden_at IS NOT NULL) = ?13
-                AND EXISTS (SELECT 1 FROM live f WHERE f.movie_id = m.id)
                 AND (?1 IS NULL OR m.rowid IN (SELECT rowid FROM movie_fts WHERE movie_fts MATCH ?1))
                 AND (?2 = '[]' OR EXISTS (
                     SELECT 1 FROM movie_genre mg
@@ -168,8 +176,7 @@ pub async fn list_hidden(pool: &SqlitePool) -> AppResult<Vec<MovieCard>> {
 async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<MoviePage> {
     let page = sqlx::query_as(matching_films!(
         "SELECT m.id, m.title, m.release_year, m.runtime, m.rating, m.poster_path,
-            (SELECT f.status FROM live f WHERE f.movie_id = m.id
-             ORDER BY CASE f.status WHEN 'available' THEN 0 WHEN 'offline' THEN 1 ELSE 2 END LIMIT 1) AS status,
+            CASE best.rank WHEN 0 THEN 'available' WHEN 1 THEN 'offline' ELSE 'missing' END AS status,
             p.position_sec,
             coalesce(p.duration_sec, (SELECT duration FROM media_file WHERE id = p.media_file_id)) AS duration_sec,
             coalesce(p.completed, 0) AS completed,
