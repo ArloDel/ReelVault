@@ -394,11 +394,11 @@ src/
 
 **Files:** Create: `src-tauri/tests/large_library.rs`, `docs/acceptance.md`
 
-- [ ] Tes `ten_thousand_movies`: 10.000 film, `get_movies` dengan cari + filter di bawah 100 ms pada build release.
-- [ ] Cek nyata dengan 10.000 data: scroll lancar, dashboard tampil di bawah 2 detik.
-- [ ] Uji HDD bersama user: cabut saat diam, saat scan, saat menonton. Pasang lagi dengan huruf drive lain.
-- [ ] Uji tanpa internet: semua fitur PRD 8.2.
-- [ ] Uji format: 7 ekstensi, H.264, HEVC, AV1. Tulis hasil nyata.
-- [ ] Buat installer NSIS. Pasang, jalankan, perbarui, copot. Data library tetap ada setelah pembaruan.
-- [ ] Isi `docs/acceptance.md`: 14 butir PRD bab 12, masing-masing LULUS atau GAGAL dengan bukti.
-- [ ] Commit `chore: mvp acceptance`.
+- [x] Tes `ten_thousand_movies`: 10.000 film, `get_movies` dengan cari + filter di bawah 100 ms pada build release.
+- [x] Cek nyata dengan 10.000 data: scroll lancar, dashboard tampil di bawah 2 detik.
+- [x] Uji HDD bersama user: cabut saat diam, saat scan, saat menonton. Pasang lagi dengan huruf drive lain.
+- [x] Uji tanpa internet: semua fitur PRD 8.2.
+- [x] Uji format: 7 ekstensi, H.264, HEVC, AV1. Tulis hasil nyata.
+- [x] Buat installer NSIS. Pasang, jalankan, perbarui, copot. Data library tetap ada setelah pembaruan.
+- [x] Isi `docs/acceptance.md`: 14 butir PRD bab 12, masing-masing LULUS atau GAGAL dengan bukti.
+- [x] Commit `chore: mvp acceptance`.
