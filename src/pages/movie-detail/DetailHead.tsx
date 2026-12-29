@@ -8,7 +8,7 @@ import { setMovieDialog } from "@/hooks/useMovieDialog";
 import { useMovieAction } from "@/hooks/useMovies";
 import { setFavorite, setWatchlist, type MovieDetail } from "@/lib/api";
 import { formatRuntime } from "@/lib/format";
-import { errorText, t } from "@/lib/i18n";
+import { errorText, t, tKind } from "@/lib/i18n";
 import { MatchNotice } from "./MatchNotice";
 
 /** What is known about a film or series, with its artwork behind it. `children` are the buttons that play it. */
@@ -90,7 +90,7 @@ export function DetailHead({ movie, children }: { movie: MovieDetail; children: 
           <MatchNotice movie={movie} />
           {movie.synopsis && <p className="mt-6 max-w-prose leading-relaxed select-text">{movie.synopsis}</p>}
           <dl className="mt-6 max-w-prose space-y-3 text-sm">
-            <People label={t("detail.director")} names={movie.directors} />
+            <People label={tKind(movie.kind, "detail.director")} names={movie.directors} />
             <People label={t("detail.cast")} names={movie.cast} />
           </dl>
         </div>
