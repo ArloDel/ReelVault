@@ -327,6 +327,53 @@ fn refused(message: &str) -> AppError {
     }
 }
 
+pub mod commands {
+    use tauri::{AppHandle, State};
+
+    use super::Target;
+    use crate::{
+        error::AppResult,
+        metadata::{self, Metadata},
+    };
+
+    /// Deletes the pictures nothing shows any more, and has TMDB asked about the title.
+    fn done(
+        app: &AppHandle,
+        metadata: &Metadata,
+        (title, unused): (String, Vec<String>),
+    ) -> String {
+        for picture in unused {
+            metadata.artwork.remove_custom(&picture);
+        }
+        metadata::commands::wake(app);
+        title
+    }
+
+    #[tauri::command]
+    pub async fn place_episodes(
+        app: AppHandle,
+        metadata: State<'_, Metadata>,
+        media_ids: Vec<String>,
+        target: Target,
+        season: i64,
+        first: i64,
+    ) -> AppResult<String> {
+        let placed =
+            super::place_episodes(&metadata.pool, &media_ids, target, season, first).await?;
+        Ok(done(&app, &metadata, placed))
+    }
+
+    #[tauri::command]
+    pub async fn make_film(
+        app: AppHandle,
+        metadata: State<'_, Metadata>,
+        media_id: String,
+    ) -> AppResult<String> {
+        let made = super::make_film(&metadata.pool, &media_id).await?;
+        Ok(done(&app, &metadata, made))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

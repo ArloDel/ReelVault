@@ -319,6 +319,19 @@ export const endPlayback = () => call<void>("end_playback");
 export const resetProgress = (mediaId: string) => call<void>("reset_progress", { mediaId });
 /** Marks files as watched to the end, or as never played. */
 export const setWatched = (mediaIds: string[], watched: boolean) => call<void>("set_watched", { mediaIds, watched });
+/**
+ * Puts files into a series, numbered from `first` in the order given. Files that are one episode now
+ * stay one. Scans and lookups leave them there. Returns the id of the series.
+ */
+export const placeEpisodes = (
+  mediaIds: string[],
+  target: { seriesId: string } | { newTitle: string },
+  season: number,
+  first: number,
+) => call<string>("place_episodes", { mediaIds, target, season, first });
+/** Takes a file out of its series, as a film named after the file. Returns the id of the film. */
+export const makeFilm = (mediaId: string) => call<string>("make_film", { mediaId });
+
 /** Films started but not finished, the latest first. A series stays while an episode is left. */
 export const getContinueWatching = () => call<MovieCard[]>("get_continue_watching");
 
