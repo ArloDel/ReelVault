@@ -117,3 +117,52 @@ async fn ten_thousand_movies() {
     }
     assert!(slow.is_empty(), "over {LIMIT:?}: {slow:?}");
 }
+
+/// 400 series with 25 episodes each. A third was watched.
+const SEED_SERIES: &str = "
+    INSERT INTO library_folder (id, name, volume_id, rel_path, last_known_path)
+    VALUES ('f', 'Series', 'AAAA0001', 'Series', 'E:\\Series');
+
+    CREATE TEMP TABLE seed AS
+    WITH RECURSIVE number(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM number WHERE n < 9999)
+    SELECT n, lower(hex(randomblob(16))) AS id FROM number;
+
+    INSERT INTO movie (id, title, kind, created_at, updated_at)
+    SELECT 'series' || n, 'Series ' || n, 'series', '', '' FROM seed WHERE n < 400;
+
+    INSERT INTO media_file (id, movie_id, library_folder_id, rel_path, file_name, file_size, modified_at, duration, season, episode)
+    SELECT id, 'series' || (n % 400), 'f', n || '.mkv', n || '.mkv', 1, '', 1400, 1 + n / 400 / 13, 1 + n / 400 % 13
+    FROM seed ORDER BY id;
+
+    INSERT INTO episode SELECT 'series' || (n % 400), 1 + n / 400 / 13, 1 + n / 400 % 13, 'Title ' || n, 'What happens.' FROM seed;
+    INSERT INTO watch_progress SELECT id, 60, 1400, n % 2, '2026-01-01T00:00:00.000Z' FROM seed WHERE n % 3 = 0;
+    DROP TABLE seed;
+";
+
+#[tokio::test]
+#[cfg_attr(debug_assertions, ignore = "only a release build is held to the limit")]
+async fn ten_thousand_episodes() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = db::open(&dir.path().join("reelvault.db")).await.unwrap();
+    sqlx::raw_sql(SEED_SERIES).execute(&pool).await.unwrap();
+    let mut slow = vec![];
+    for (name, limit, expected) in [("every series", None, 400), ("one row", Some(20), 20)] {
+        let query = MovieQuery {
+            limit,
+            ..MovieQuery::default()
+        };
+        let mut best = Duration::MAX;
+        for _ in 0..5 {
+            let start = Instant::now();
+            let page = get_movies(&pool, &query).await.unwrap();
+            best = best.min(start.elapsed());
+            assert_eq!(page.items.len(), expected, "{name}");
+            assert!(page.items.iter().all(|card| card.episode_count == 25));
+        }
+        println!("{name}: {best:?}");
+        if best >= LIMIT {
+            slow.push(format!("{name}: {best:?}"));
+        }
+    }
+    assert!(slow.is_empty(), "over {LIMIT:?}: {slow:?}");
+}
