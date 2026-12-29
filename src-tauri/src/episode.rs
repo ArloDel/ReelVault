@@ -2,7 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     sync::LazyLock,
 };
 
@@ -45,9 +45,19 @@ static BATCH: LazyLock<Regex> =
 /// The season at the end of a title: `Judul S2`, `Judul Season 2`, `Judul 2nd Season`.
 static SEASON_TAIL: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)^(?<title>.+?)[ -]+(?:(?:s|(?:season|musim) )(?<season>\d{1,2})|(?<nth>\d{1,2})(?:st|nd|rd|th) season|ova|oad|specials?|spesial)$",
+        r"(?i)^(?<title>.+?)[ -]+(?:(?:s|(?:season|musim) )(?<season>\d{1,2})|(?<nth>\d{1,2})(?:st|nd|rd|th) season|ova|oad|specials?|spesial|sp)$",
     )
 });
+/// `Judul - OVA 1`, `Judul SP1`.
+static SPECIAL: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)\b(?:ova|oad|specials?|spesial|sp)[ .-]*(?<number>\d{1,3})?(?:v\d)?\b")
+});
+static SPECIALS_FOLDER: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(?i)^(?:ova|oad|specials?|spesial|sp)$"));
+/// An opening or ending without credits: `NCOP1`, `NCED`.
+static SONG: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\bnc(?:op|ed)"));
+static EXTRAS_FOLDER: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(?i)^(?:extras?|bonus|nc|creditless)$"));
 
 /// How many episodes it takes to trust a vague name.
 const ENOUGH: usize = 3;
@@ -85,6 +95,9 @@ pub fn read_episodes(rel_paths: &[String]) -> HashMap<String, EpisodeName> {
             found.insert(file.path.to_owned(), episode);
             continue;
         }
+        if file.is_extra() {
+            continue;
+        }
         for (kind, episode) in file.vague(file.folder.only_season) {
             let group = (file.dir(), normalize_title(&episode.title), kind);
             groups
@@ -99,6 +112,38 @@ pub fn read_episodes(rel_paths: &[String]) -> HashMap<String, EpisodeName> {
             found.entry(path.to_owned()).or_insert(episode);
         }
     }
+
+    let mut series = HashMap::<_, HashMap<_, _>>::new();
+    for file in &files {
+        if let Some(episode) = found.get(file.path) {
+            series.entry(&file.folder.home).or_default().insert(
+                normalize_title(&episode.title),
+                (episode.title.clone(), episode.year),
+            );
+        }
+    }
+    for file in &files {
+        if found.contains_key(file.path) {
+            continue;
+        }
+        let (Some(special), Some(here)) = (file.special(), series.get(&file.folder.home)) else {
+            continue;
+        };
+        let of = |title: &str| here.get(&normalize_title(title));
+        let folder = &file.folder;
+        let owner = match &special.title {
+            Some((title, _)) if of(title).is_some() => of(title),
+            Some(_) if !folder.is_inner() => None,
+            _ => folder.title.as_deref().and_then(|title| {
+                // Extras are of the only series here, whatever the folder is called.
+                let only = here.values().next().filter(|_| here.len() == 1);
+                of(title).or(only.filter(|_| folder.is_inner()))
+            }),
+        };
+        if let Some((title, year)) = owner.cloned() {
+            found.insert(file.path.to_owned(), special.of(title, year));
+        }
+    }
     found
 }
 
@@ -106,6 +151,14 @@ pub fn read_episodes(rel_paths: &[String]) -> HashMap<String, EpisodeName> {
 pub fn read_known(rel_path: &str) -> Option<EpisodeName> {
     let file = File::new(rel_path)?;
     file.clear()
+        .or_else(|| {
+            let special = file.special()?;
+            let folder = &file.folder;
+            let of_folder = || Some((folder.title.clone()?, folder.year));
+            let named = special.title.clone().filter(|_| !folder.is_inner());
+            let (title, year) = named.or_else(of_folder)?;
+            Some(special.of(title, year))
+        })
         .or_else(|| Some(file.vague(true).into_iter().next()?.1))
 }
 
@@ -173,6 +226,41 @@ impl<'a> File<'a> {
             .collect()
     }
 
+    /// Neither an episode nor a special, but part of a series all the same.
+    fn is_extra(&self) -> bool {
+        self.folder.extras || SONG.is_match(&self.name)
+    }
+
+    /// Reads a file that only belongs to a series when there is one around it.
+    fn special(&self) -> Option<Special> {
+        let name = self.front();
+        let title = |end: usize| {
+            let (title, year) = title(&name[..end])?;
+            Some((split_season(title).0, year))
+        };
+        if let Some(song) = SONG.find(name) {
+            return Some(Special {
+                title: title(song.start()),
+                season: None,
+                number: None,
+            });
+        }
+        if let Some(found) = SPECIAL.captures(name) {
+            return Some(Special {
+                title: title(found.get(0)?.start()),
+                season: Some(0),
+                number: found.name("number").and_then(|n| n.as_str().parse().ok()),
+            });
+        }
+        let in_specials = !self.folder.extras && self.folder.season == Some(0);
+        let number = || self.vague(true).into_iter().next()?.1.episode;
+        (self.folder.extras || in_specials).then(|| Special {
+            title: None,
+            season: in_specials.then_some(0),
+            number: in_specials.then(number).flatten(),
+        })
+    }
+
     /// `before` is what comes before the mark: the title, or nothing when the folder has it.
     fn episode(&self, before: &str, year: Option<i32>, mark: Mark) -> Option<EpisodeName> {
         let folder = &self.folder;
@@ -191,6 +279,25 @@ impl<'a> File<'a> {
             episode: Some(mark.number),
             episode_end: mark.end,
         })
+    }
+}
+
+/// What a series has besides its episodes.
+struct Special {
+    title: Option<(String, Option<i32>)>,
+    season: Option<i64>,
+    number: Option<i64>,
+}
+
+impl Special {
+    fn of(&self, title: String, year: Option<i32>) -> EpisodeName {
+        EpisodeName {
+            title,
+            year,
+            season: self.season,
+            episode: self.number,
+            episode_end: None,
+        }
     }
 }
 
@@ -250,17 +357,31 @@ struct Folder {
     season: Option<i64>,
     /// The folder holds a season and nothing else, whatever the series is called.
     only_season: bool,
+    /// Below a folder with extras.
+    extras: bool,
+    /// The folder of the series: the first one that is not just a part of it.
+    home: PathBuf,
 }
 
 impl Folder {
     fn of(file: &Path) -> Self {
         let mut found = Self::default();
         for folder in file.ancestors().skip(1) {
+            found.home = folder.to_owned();
             let name = folder.file_name().and_then(|name| name.to_str());
             let Some((title, year)) = name.and_then(|name| title(&BATCH.replace_all(name, " ")))
             else {
                 break;
             };
+            if EXTRAS_FOLDER.is_match(&title) {
+                found.extras = true;
+                continue;
+            }
+            if !found.only_season && SPECIALS_FOLDER.is_match(&title) {
+                found.season = Some(0);
+                found.only_season = true;
+                continue;
+            }
             if let Some(season) = SEASON_FOLDER
                 .captures(&title)
                 .filter(|_| !found.only_season)
@@ -275,6 +396,11 @@ impl Folder {
             break;
         }
         found
+    }
+
+    /// Whether the file sits in a folder that is only a part of the series.
+    fn is_inner(&self) -> bool {
+        self.extras || self.only_season
     }
 
     fn season_of(&self, title: &str) -> Option<i64> {
@@ -434,6 +560,48 @@ mod tests {
     }
 
     #[test]
+    fn specials_and_songs_join_their_series() {
+        let series = "Judul\\[Grup] Judul - 01.mkv";
+        for (file, expected) in [
+            ("Judul\\Judul - OVA 1.mkv", "Judul S0 E1"),
+            ("Judul\\Judul SP1.mkv", "Judul S0 E1"),
+            ("Judul\\Specials\\01.mkv", "Judul S0 E1"),
+            ("Judul\\Judul - NCOP1.mkv", "Judul"),
+            ("Judul\\Judul NCED.mkv", "Judul"),
+            ("Judul\\Extras\\Wawancara 1.mkv", "Judul"),
+            ("Judul\\Extras\\Judul - OVA 2.mkv", "Judul S0 E2"),
+            ("Judul\\OVA 1.mkv", "Judul S0 E1"),
+            ("Judul\\Judul The Movie.mkv", "film"),
+            ("Judul\\Lain SP1.mkv", "film"),
+            ("Judul\\Season 1\\Extras\\Wawancara.mkv", "Judul"),
+            ("Judul\\Specials\\Judul - 02.mkv", "Judul S0 E2"),
+            ("Lain\\Extras\\Wawancara.mkv", "film"),
+        ] {
+            assert_eq!(read(&[series, file])[1], expected, "{file}");
+            assert_eq!(read(&[file]), ["film"], "{file}");
+        }
+        // A film that starts with the word, in a folder of mixed things.
+        assert_eq!(
+            read(&[
+                "Unduhan\\[Grup] Judul - 01.mkv",
+                "Unduhan\\Special 26 (2013).mkv"
+            ])[1],
+            "film"
+        );
+        // Loose files in the library folder itself are nobody's extras.
+        assert_eq!(
+            read(&["[Grup] Judul - 01.mkv", "Extras\\Wawancara.mkv"])[1],
+            "film"
+        );
+    }
+
+    #[test]
+    fn three_songs_are_no_series() {
+        let files = ["Judul NCOP 1.mkv", "Judul NCOP 2.mkv", "Judul NCOP 3.mkv"];
+        assert_eq!(read(&files), ["film"; 3]);
+    }
+
+    #[test]
     fn known_episode_may_have_a_vague_name() {
         for (file, expected) in [
             ("Judul S02E03.mkv", "Judul S2 E3"),
@@ -447,6 +615,14 @@ mod tests {
                 Some(expected),
                 "{file}"
             );
+        }
+        for (file, expected) in [
+            ("Judul - OVA 1.mkv", "Judul S0 E1"),
+            ("Judul - NCOP1.mkv", "Judul"),
+            ("Judul\\Extras\\Wawancara.mkv", "Judul"),
+        ] {
+            let found = read_known(file).as_ref().map(show);
+            assert_eq!(found.as_deref(), Some(expected), "{file}");
         }
         assert_eq!(read_known("Judul.mkv"), None);
     }
