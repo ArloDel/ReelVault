@@ -237,7 +237,7 @@ pub async fn place_episodes(
             }
             match find_series(&mut tx, title, None).await? {
                 Some(id) => id,
-                None => add_title(&mut tx, "series", title, None, None).await?,
+                None => add_title(&mut tx, Kind::Series, title, None, None).await?,
             }
         }
     };
