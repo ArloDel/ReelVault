@@ -1,10 +1,10 @@
 import { setMovieDialog, useMovieDialog } from "@/hooks/useMovieDialog";
-import { PlaceDialog } from "@/pages/series/PlaceDialog";
+import { NumberDialog, SeriesDialog } from "@/pages/series/PlaceDialog";
 import { EditMetadataDialog } from "./EditMetadataDialog";
 import { MatchDialog } from "./MatchDialog";
 
 const close = () => setMovieDialog(null);
-const dialogs = { edit: EditMetadataDialog, match: MatchDialog, number: PlaceDialog };
+const dialogs = { edit: EditMetadataDialog, match: MatchDialog, number: NumberDialog, series: SeriesDialog };
 
 /** The dialog that is open about a film, if any. */
 export function MovieDialogs() {

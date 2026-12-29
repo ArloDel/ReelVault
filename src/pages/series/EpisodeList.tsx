@@ -1,6 +1,6 @@
 import { memo, useDeferredValue, useRef, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { Check, CheckCheck, Ellipsis, Info, ListChecks, ListOrdered, Play, Undo2 } from "lucide-react";
+import { Check, CheckCheck, Ellipsis, FolderInput, Info, ListChecks, ListOrdered, Play, Undo2 } from "lucide-react";
 import { Modal } from "@/components/common/Modal";
 import { menuItemClass } from "@/components/movie-card/MovieMenu";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -31,6 +31,9 @@ export function EpisodeList({ series, season, queue }: { series: MovieDetail; se
   const filesOf = (episode: Episode) => series.files.filter((file) => episode.fileIds.includes(file.id));
   const mark = (episodes: Episode[], watched: boolean) =>
     action.mutate(() => setWatched(episodes.flatMap((episode) => episode.fileIds), watched));
+  const place = (kind: "number" | "series", episode: Episode) => () => {
+    dialog.current = () => setMovieDialog({ kind, movieId: series.id, mediaId: episode.fileIds[0] });
+  };
   const seasonDone = season.episodes.every((episode) => episode.completed);
 
   return (
@@ -94,15 +97,13 @@ export function EpisodeList({ series, season, queue }: { series: MovieDetail; se
                       {t(seasonDone ? "episode.unmarkSeason" : "episode.markSeason", { season: seasonName(season.season) })}
                     </Menu.Item>
                     <Menu.Separator className="-mx-1 my-1 h-px bg-border" />
-                    <Menu.Item
-                      className={menuItemClass}
-                      onClick={() =>
-                        (dialog.current = () =>
-                          setMovieDialog({ kind: "number", movieId: series.id, mediaId: episode.fileIds[0] }))
-                      }
-                    >
+                    <Menu.Item className={menuItemClass} onClick={place("number", episode)}>
                       <ListOrdered aria-hidden />
                       {t("place.number")}
+                    </Menu.Item>
+                    <Menu.Item className={menuItemClass} onClick={place("series", episode)}>
+                      <FolderInput aria-hidden />
+                      {t("place.series")}
                     </Menu.Item>
                     <Menu.Item className={menuItemClass} onClick={() => (dialog.current = () => setDetails(episode))}>
                       <Info aria-hidden />
