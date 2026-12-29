@@ -804,11 +804,12 @@ pub(crate) async fn find_movie(
     year: i32,
 ) -> AppResult<Option<String>> {
     let key = normalize_title(title);
-    let films: Vec<(String, String, Option<String>)> =
-        sqlx::query_as("SELECT id, title, original_title FROM movie WHERE release_year = ?")
-            .bind(year)
-            .fetch_all(conn)
-            .await?;
+    let films: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, title, original_title FROM movie WHERE release_year = ? AND kind = 'movie'",
+    )
+    .bind(year)
+    .fetch_all(conn)
+    .await?;
     let same = |title: &str| normalize_title(title) == key;
     Ok(films
         .into_iter()
@@ -1292,6 +1293,20 @@ pub(crate) mod tests {
             (lib.count("movie").await, lib.count("media_file").await),
             (2, 2)
         );
+    }
+
+    #[tokio::test]
+    async fn film_named_like_a_series_is_a_film_of_its_own() {
+        let lib = library().await;
+        lib.write("Fargo (2014) 720p.mkv");
+        lib.scan().await;
+        sqlx::query("UPDATE movie SET kind = 'series'")
+            .execute(&lib.ctx.pool)
+            .await
+            .unwrap();
+        lib.write("Fargo (2014) 1080p.mkv");
+        lib.scan().await;
+        assert_eq!(lib.count("movie").await, 2);
     }
 
     #[tokio::test]
