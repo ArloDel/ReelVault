@@ -22,10 +22,12 @@ use walkdir::{DirEntry, WalkDir};
 
 use crate::{
     db::begin_write,
+    episode::{EpisodeName, read_episodes, read_known},
     error::{AppError, AppResult},
     ffprobe::ProbeInfo,
     filename::{ParsedName, normalize_title, parse_name},
     library::{is_within, path_from_root, text},
+    metadata::move_to_title,
     settings::settings,
     volume::{Volumes, resolve},
 };
@@ -116,11 +118,15 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
             .bind(folder_id)
             .fetch_all(&ctx.pool)
             .await?;
-    let walked = {
+    let (walked, episodes) = {
         let root = root.clone();
-        tokio::task::spawn_blocking(move || walk(&root, &excluded))
-            .await
-            .map_err(|error| AppError::Internal(error.to_string()))?
+        tokio::task::spawn_blocking(move || {
+            let walked = walk(&root, &excluded);
+            let paths: Vec<String> = walked.files.iter().map(|f| f.rel_path.clone()).collect();
+            (walked, read_episodes(&paths))
+        })
+        .await
+        .map_err(|error| AppError::Internal(error.to_string()))?
     };
 
     let known_files: Vec<KnownFile> = sqlx::query_as(
@@ -225,7 +231,16 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
             // ponytail: the rare copy that lost its row above is added without details.
             // Probe it here if that ever shows up.
             let Some(probe) = probe else {
-                add_file(&mut tx, folder_id, &found, &fingerprint, None, None).await?;
+                add_file(
+                    &mut tx,
+                    folder_id,
+                    &found,
+                    &fingerprint,
+                    None,
+                    None,
+                    &episodes,
+                )
+                .await?;
                 summary.added += 1;
                 continue;
             };
@@ -257,6 +272,7 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
                         &fingerprint,
                         info.as_ref(),
                         probe_error.as_deref(),
+                        &episodes,
                     )
                     .await?;
                     summary.added += 1;
@@ -302,6 +318,7 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
             summary.missing += 1;
         }
     }
+    regroup(&mut tx, folder_id, &episodes).await?;
     tx.commit().await?;
 
     sqlx::query("UPDATE library_folder SET last_scanned_at = ? WHERE id = ?")
@@ -684,6 +701,16 @@ async fn move_file(
     folder_id: &str,
     found: &Found,
 ) -> AppResult<()> {
+    let episode_path: Option<String> = sqlx::query_scalar(
+        "SELECT f.rel_path FROM media_file f JOIN movie m ON m.id = f.movie_id
+         WHERE f.id = ? AND m.kind = 'series' AND f.placement_locked = 0",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(old_path) = episode_path {
+        renumber(conn, id, &old_path, &found.rel_path).await?;
+    }
     sqlx::query(
         "UPDATE media_file SET library_folder_id = ?, rel_path = ?, file_name = ?, file_size = ?,
             modified_at = ?, status = 'available'
@@ -700,6 +727,36 @@ async fn move_file(
     Ok(())
 }
 
+/// Gives an episode the number in its new name. A name that still says the same changes nothing,
+/// because the file may have a better number by now.
+async fn renumber(
+    conn: &mut SqliteConnection,
+    id: &str,
+    old_path: &str,
+    new_path: &str,
+) -> AppResult<()> {
+    let number = |name: &EpisodeName| (name.season, name.episode, name.episode_end);
+    let Some(name) = read_known(new_path) else {
+        return Ok(());
+    };
+    if read_known(old_path).is_some_and(|old| number(&old) == number(&name)) {
+        return Ok(());
+    }
+    // An extra has no season. An episode without one stays in its season.
+    sqlx::query(
+        "UPDATE media_file SET season = iif(?1 IS NULL AND ?2 IS NOT NULL, coalesce(season, 1), ?1),
+            episode = ?2, episode_end = ?3
+         WHERE id = ?4",
+    )
+    .bind(name.season)
+    .bind(name.episode)
+    .bind(name.episode_end)
+    .bind(id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 async fn add_file(
     conn: &mut SqliteConnection,
     folder_id: &str,
@@ -707,13 +764,21 @@ async fn add_file(
     fingerprint: &str,
     info: Option<&ProbeInfo>,
     probe_error: Option<&str>,
+    episodes: &Episodes,
 ) -> AppResult<()> {
-    let runtime = info.and_then(|i| i.duration_sec).map(|sec| (sec + 30) / 60);
-    let movie_id = find_or_add_movie(conn, &film_name(&found.rel_path), runtime).await?;
+    let episode = episodes.get(&found.rel_path);
+    let movie_id = match episode {
+        Some(name) => find_or_add_series(conn, folder_id, episodes, name).await?,
+        None => {
+            let runtime = info.and_then(|i| i.duration_sec).map(|sec| (sec + 30) / 60);
+            find_or_add_movie(conn, &film_name(&found.rel_path), runtime).await?
+        }
+    };
     sqlx::query(
         "INSERT INTO media_file (id, movie_id, library_folder_id, rel_path, file_name, file_size, modified_at,
-            fingerprint, container, duration, width, height, video_codec, audio_codec, probe_error)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            fingerprint, container, duration, width, height, video_codec, audio_codec, probe_error,
+            season, episode, episode_end)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(uuid::Uuid::new_v4().to_string())
     .bind(movie_id)
@@ -730,9 +795,17 @@ async fn add_file(
     .bind(info.and_then(|i| i.video_codec.clone()))
     .bind(info.and_then(|i| i.audio_codec.clone()))
     .bind(probe_error)
+    .bind(episode.and_then(season_of))
+    .bind(episode.and_then(|e| e.episode))
+    .bind(episode.and_then(|e| e.episode_end))
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// A series with numbers but no season has one season.
+fn season_of(episode: &EpisodeName) -> Option<i64> {
+    episode.season.or(episode.episode.map(|_| 1))
 }
 
 /// A file whose content changed. It keeps its film and its watch progress.
@@ -780,14 +853,26 @@ async fn find_or_add_movie(
     {
         return Ok(id);
     }
+    add_title(conn, "movie", &name.title, name.year, runtime).await
+}
+
+async fn add_title(
+    conn: &mut SqliteConnection,
+    kind: &str,
+    title: &str,
+    year: Option<i32>,
+    runtime: Option<i64>,
+) -> AppResult<String> {
     let id = uuid::Uuid::new_v4().to_string();
     let now = now();
     sqlx::query(
-        "INSERT INTO movie (id, title, release_year, runtime, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO movie (id, kind, title, release_year, runtime, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
-    .bind(&name.title)
-    .bind(name.year)
+    .bind(kind)
+    .bind(title)
+    .bind(year)
     .bind(runtime)
     .bind(&now)
     .bind(&now)
@@ -815,6 +900,115 @@ pub(crate) async fn find_movie(
         .into_iter()
         .find(|(_, title, original)| same(title) || original.as_deref().is_some_and(same))
         .map(|(id, ..)| id))
+}
+
+/// The series that has this title, or had it before it was translated or renamed.
+async fn find_or_add_series(
+    conn: &mut SqliteConnection,
+    folder_id: &str,
+    episodes: &Episodes,
+    name: &EpisodeName,
+) -> AppResult<String> {
+    let known = match find_series(conn, &name.title, name.year).await? {
+        Some(id) => Some(id),
+        None => find_by_neighbours(conn, folder_id, episodes, name).await?,
+    };
+    if let Some(id) = known {
+        // Keeps a series of another year from joining it later.
+        let changed = sqlx::query(
+            "UPDATE movie SET release_year = ?1 WHERE id = ?2 AND release_year IS NULL AND ?1 IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM json_each(locked_fields_json) WHERE value = 'releaseYear')",
+        )
+        .bind(name.year)
+        .bind(&id)
+        .execute(&mut *conn)
+        .await?;
+        if changed.rows_affected() > 0 {
+            reindex_movie(conn, &id).await?;
+        }
+        return Ok(id);
+    }
+    add_title(conn, "series", &name.title, name.year, None).await
+}
+
+/// Moves films that turn out to be episodes into their series: films from before ReelVault knew
+/// series, and the first episodes of one that comes out weekly. A film the user or TMDB knows as
+/// a film stays one.
+async fn regroup(
+    conn: &mut SqliteConnection,
+    folder_id: &str,
+    episodes: &Episodes,
+) -> AppResult<()> {
+    let films: Vec<(String, String)> = sqlx::query_as(
+        "SELECT f.id, f.rel_path FROM media_file f JOIN movie m ON m.id = f.movie_id
+         WHERE f.library_folder_id = ? AND f.placement_locked = 0 AND m.kind = 'movie'
+            AND m.match_state NOT IN ('matched', 'manual') AND m.locked_fields_json = '[]'
+         ORDER BY f.rel_path",
+    )
+    .bind(folder_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (id, rel_path) in films {
+        let Some(name) = episodes.get(&rel_path) else {
+            continue;
+        };
+        let series = find_or_add_series(conn, folder_id, episodes, name).await?;
+        sqlx::query("UPDATE media_file SET season = ?, episode = ?, episode_end = ? WHERE id = ?")
+            .bind(season_of(name))
+            .bind(name.episode)
+            .bind(name.episode_end)
+            .bind(&id)
+            .execute(&mut *conn)
+            .await?;
+        move_to_title(conn, &[id], &series).await?;
+    }
+    Ok(())
+}
+
+/// The series of this title. Years count only when both sides have one.
+pub(crate) async fn find_series(
+    conn: &mut SqliteConnection,
+    title: &str,
+    year: Option<i32>,
+) -> AppResult<Option<String>> {
+    let key = normalize_title(title);
+    let series: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, title, original_title FROM movie
+         WHERE kind = 'series' AND (?1 IS NULL OR release_year IS NULL OR release_year = ?1)
+         ORDER BY release_year IS ?1 DESC, created_at, id",
+    )
+    .bind(year)
+    .fetch_all(conn)
+    .await?;
+    let same = |title: &str| normalize_title(title) == key;
+    Ok(series
+        .into_iter()
+        .find(|(_, title, original)| same(title) || original.as_deref().is_some_and(same))
+        .map(|(id, ..)| id))
+}
+
+/// The series that files with the same name in this folder already belong to.
+async fn find_by_neighbours(
+    conn: &mut SqliteConnection,
+    folder_id: &str,
+    episodes: &Episodes,
+    name: &EpisodeName,
+) -> AppResult<Option<String>> {
+    let neighbours: Vec<&String> = episodes
+        .iter()
+        .filter(|(_, other)| other.title == name.title && other.year == name.year)
+        .map(|(path, _)| path)
+        .collect();
+    // Where the user put a file says nothing about the others.
+    Ok(sqlx::query_scalar(
+        "SELECT m.id FROM json_each(?) path
+         JOIN media_file f ON f.library_folder_id = ? AND f.rel_path = path.value AND f.placement_locked = 0
+         JOIN movie m ON m.id = f.movie_id AND m.kind = 'series' LIMIT 1",
+    )
+    .bind(sqlx::types::Json(neighbours))
+    .bind(folder_id)
+    .fetch_optional(conn)
+    .await?)
 }
 
 /// Title and year from the file name, or from its folder when that is named like `Dune (2021)`.
@@ -865,6 +1059,9 @@ pub async fn reindex_movie(conn: &mut SqliteConnection, movie_id: &str) -> AppRe
     .await?;
     Ok(())
 }
+
+/// The files of a library folder that are episodes, by relative path.
+type Episodes = HashMap<String, EpisodeName>;
 
 #[derive(sqlx::FromRow)]
 struct KnownFile {
@@ -1369,6 +1566,324 @@ pub(crate) mod tests {
                 .unwrap();
         // "movie" is no title, so the folder names the film. Both files are one film.
         assert_eq!(years, [("Dune".to_string(), Some(2021))]);
+    }
+
+    /// Every file as `Title (year) S1 E2 < rel_path`, sorted by path. A film shows as `film Title`.
+    async fn placed(lib: &Library) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT iif(m.kind = 'movie', 'film ', '') || m.title || coalesce(' (' || m.release_year || ')', '')
+                || coalesce(' S' || f.season, '') || coalesce(' E' || f.episode, '')
+                || coalesce('-' || f.episode_end, '') || ' < ' || f.rel_path
+             FROM media_file f JOIN movie m ON m.id = f.movie_id ORDER BY f.rel_path",
+        )
+        .fetch_all(&lib.ctx.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn change(lib: &Library, sql: &'static str) {
+        sqlx::raw_sql(sql).execute(&lib.ctx.pool).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn batch_becomes_one_series() {
+        let lib = library().await;
+        for n in 1..=3 {
+            lib.write(&format!("Naruto\\Naruto - 0{n}.mkv"));
+        }
+        lib.write("Naruto\\Naruto - NCOP1.mkv");
+        lib.write("Naruto\\Naruto S01E04-E05.mkv");
+        lib.scan().await;
+        assert_eq!(lib.count("movie").await, 1);
+        assert_eq!(
+            placed(&lib).await,
+            [
+                "Naruto S1 E1 < Naruto\\Naruto - 01.mkv",
+                "Naruto S1 E2 < Naruto\\Naruto - 02.mkv",
+                "Naruto S1 E3 < Naruto\\Naruto - 03.mkv",
+                "Naruto < Naruto\\Naruto - NCOP1.mkv",
+                "Naruto S1 E4-5 < Naruto\\Naruto S01E04-E05.mkv",
+            ]
+        );
+        let found: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM movie_fts WHERE movie_fts MATCH 'naruto'")
+                .fetch_one(&lib.ctx.pool)
+                .await
+                .unwrap();
+        assert_eq!(found, 1);
+    }
+
+    #[tokio::test]
+    async fn seasons_in_subfolders_share_one_series() {
+        let lib = library().await;
+        for season in 1..=2 {
+            for n in 1..=3 {
+                lib.write(&format!("Judul (2019)\\Season {season}\\0{n}.mkv"));
+            }
+        }
+        lib.scan().await;
+        assert_eq!(lib.count("movie").await, 1);
+        let files = placed(&lib).await;
+        assert_eq!(files.len(), 6);
+        assert!(files[0].starts_with("Judul (2019) S1 E1 "), "{files:?}");
+        assert!(files[5].starts_with("Judul (2019) S2 E3 "), "{files:?}");
+    }
+
+    #[tokio::test]
+    async fn series_with_and_without_year_are_one() {
+        let lib = library().await;
+        lib.write("a\\Judul S01E01.mkv");
+        lib.write("b\\Judul (2019) S01E02.mkv");
+        lib.write("c\\judul S01E03.mkv");
+        lib.scan().await;
+        assert_eq!(lib.count("movie").await, 1);
+        assert!(placed(&lib).await[0].starts_with("Judul (2019) S1 E1 "));
+    }
+
+    #[tokio::test]
+    async fn two_series_of_different_years_stay_apart() {
+        let lib = library().await;
+        lib.write("a\\Judul S01E01.mkv");
+        lib.write("b\\Judul (2003) S01E02.mkv");
+        lib.write("c\\Judul (2019) S01E01.mkv");
+        lib.scan().await;
+        // The first one took the year of the second, so the third is another series.
+        assert_eq!(lib.count("movie").await, 2);
+    }
+
+    #[tokio::test]
+    async fn film_in_the_same_folder_stays_a_film() {
+        let lib = library().await;
+        lib.write("Judul S01E01.mkv");
+        lib.write("Judul (2019).mkv");
+        lib.scan().await;
+        assert_eq!(
+            placed(&lib).await,
+            [
+                "film Judul (2019) < Judul (2019).mkv",
+                "Judul S1 E1 < Judul S01E01.mkv"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn new_episode_finds_a_series_that_was_renamed() {
+        let lib = library().await;
+        lib.write("[Grup] Kimetsu - 01.mkv");
+        lib.scan().await;
+        change(&lib, "UPDATE movie SET title = 'Demon Slayer', original_title = '鬼滅の刃', release_year = 2019").await;
+        lib.write("[Grup] Kimetsu - 02.mkv");
+        lib.scan().await;
+        assert_eq!(lib.count("movie").await, 1);
+    }
+
+    /// Scans three episodes, then puts them back to three films, as a version without series had them.
+    async fn old_library() -> Library {
+        let lib = library().await;
+        for n in 1..=3 {
+            lib.write(&format!("Judul - 0{n}.mkv"));
+        }
+        lib.scan().await;
+        change(
+            &lib,
+            "INSERT INTO movie (id, title, created_at, updated_at)
+             SELECT 'film ' || episode, 'Judul - 0' || episode, '2026-01-0' || episode || 'T00:00:00Z', '2026' FROM media_file;
+             UPDATE media_file SET movie_id = 'film ' || episode;
+             UPDATE media_file SET season = NULL, episode = NULL;
+             DELETE FROM movie_fts;
+             DELETE FROM movie WHERE kind = 'series'",
+        )
+        .await;
+        lib
+    }
+
+    const ONE_SERIES: [&str; 3] = [
+        "Judul S1 E1 < Judul - 01.mkv",
+        "Judul S1 E2 < Judul - 02.mkv",
+        "Judul S1 E3 < Judul - 03.mkv",
+    ];
+
+    #[tokio::test]
+    async fn old_episode_films_move_into_a_series() {
+        let lib = old_library().await;
+        add_progress(&lib, "Judul - 02.mkv", 600).await;
+        change(
+            &lib,
+            "UPDATE movie SET favorited_at = '2026-02-01' WHERE id = 'film 2'",
+        )
+        .await;
+        lib.scan().await;
+        assert_eq!(placed(&lib).await, ONE_SERIES);
+        assert_eq!(
+            progress_of(&lib.ctx.pool, "Judul - 02.mkv").await,
+            Some(600)
+        );
+        let series: Vec<(Option<String>, String)> =
+            sqlx::query_as("SELECT favorited_at, created_at FROM movie")
+                .fetch_all(&lib.ctx.pool)
+                .await
+                .unwrap();
+        let expected = (Some("2026-02-01".into()), "2026-01-01T00:00:00Z".into());
+        assert_eq!(series, [expected]);
+        lib.scan().await;
+        assert_eq!(placed(&lib).await, ONE_SERIES, "nothing left to do");
+    }
+
+    #[tokio::test]
+    async fn third_weekly_episode_pulls_in_the_first_two() {
+        let lib = library().await;
+        lib.write("Judul - 01.mkv");
+        lib.write("Judul - 02.mkv");
+        lib.scan().await;
+        assert_eq!(placed(&lib).await[0], "film Judul - 01 < Judul - 01.mkv");
+        lib.write("Judul - 03.mkv");
+        lib.scan().await;
+        assert_eq!(placed(&lib).await, ONE_SERIES);
+        assert_eq!(lib.count("movie").await, 1);
+    }
+
+    #[tokio::test]
+    async fn matched_or_edited_film_is_left_alone() {
+        for sql in [
+            "UPDATE movie SET match_state = 'matched' WHERE id = 'film 1'",
+            "UPDATE movie SET match_state = 'manual' WHERE id = 'film 1'",
+            "UPDATE movie SET locked_fields_json = '[\"rating\"]' WHERE id = 'film 1'",
+            "UPDATE media_file SET placement_locked = 1 WHERE movie_id = 'film 1'",
+        ] {
+            let lib = old_library().await;
+            change(&lib, sql).await;
+            lib.scan().await;
+            let files = placed(&lib).await;
+            assert_eq!(files[0], "film Judul - 01 < Judul - 01.mkv", "{sql}");
+            assert_eq!(files[1..], ONE_SERIES[1..], "{sql}");
+        }
+    }
+
+    #[tokio::test]
+    async fn film_that_merged_all_episodes_of_a_year_is_split_into_episodes() {
+        let lib = library().await;
+        for n in 1..=3 {
+            lib.write(&format!("Judul.2019.S01E0{n}.mkv"));
+        }
+        lib.scan().await;
+        change(
+            &lib,
+            "UPDATE movie SET kind = 'movie'; UPDATE media_file SET season = NULL, episode = NULL",
+        )
+        .await;
+        lib.scan().await;
+        assert_eq!(lib.count("movie").await, 1);
+        assert!(placed(&lib).await[2].starts_with("Judul (2019) S1 E3 "));
+    }
+
+    #[tokio::test]
+    async fn film_with_another_file_stays() {
+        let lib = old_library().await;
+        lib.write("Lain.mkv");
+        lib.scan().await;
+        change(
+            &lib,
+            "UPDATE movie SET kind = 'movie', favorited_at = '2026-02-01' WHERE kind = 'series';
+             UPDATE media_file SET movie_id = (SELECT id FROM movie WHERE favorited_at IS NOT NULL);",
+        )
+        .await;
+        lib.scan().await;
+        let kinds: Vec<(String, bool)> =
+            sqlx::query_as("SELECT kind, favorited_at IS NOT NULL FROM movie WHERE id IN (SELECT movie_id FROM media_file) ORDER BY kind")
+                .fetch_all(&lib.ctx.pool)
+                .await
+                .unwrap();
+        assert_eq!(kinds, [("movie".into(), true), ("series".into(), false)]);
+    }
+
+    #[tokio::test]
+    async fn hidden_films_make_a_hidden_series() {
+        for (sql, hidden) in [
+            ("UPDATE movie SET hidden_at = '2026'", true),
+            (
+                "UPDATE movie SET hidden_at = '2026' WHERE id = 'film 1'",
+                false,
+            ),
+        ] {
+            let lib = old_library().await;
+            change(&lib, sql).await;
+            lib.scan().await;
+            let found: Vec<bool> = sqlx::query_scalar("SELECT hidden_at IS NOT NULL FROM movie")
+                .fetch_all(&lib.ctx.pool)
+                .await
+                .unwrap();
+            assert_eq!(found, [hidden], "{sql}");
+        }
+    }
+
+    /// Renames the one file of a new library and scans again. `sql` runs in between.
+    async fn renamed(from: &str, sql: &'static str, to: &str) -> String {
+        let lib = library().await;
+        lib.write(from);
+        lib.scan().await;
+        add_progress(&lib, from, 600).await;
+        change(&lib, sql).await;
+        let to = lib.dir.path().join(to);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::rename(lib.dir.path().join(from), &to).unwrap();
+        assert_eq!(lib.scan().await.moved, 1);
+        let rel = to.strip_prefix(lib.dir.path()).unwrap().to_str().unwrap();
+        assert_eq!(progress_of(&lib.ctx.pool, rel).await, Some(600));
+        let file = placed(&lib).await.remove(0);
+        file.split(" < ").next().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn renamed_episode_gets_its_new_number() {
+        for (from, to, expected) in [
+            ("Judul S01E01.mkv", "Judul S02E03-E04.mkv", "Judul S2 E3-4"),
+            ("Judul S02E03-E04.mkv", "Judul S02E03.mkv", "Judul S2 E3"),
+            // The new name says less. What it does not say stays.
+            ("Judul S02E03.mkv", "Judul - 05.mkv", "Judul S2 E5"),
+            ("Judul S02E03.mkv", "Judul.mkv", "Judul S2 E3"),
+            ("Judul S02E03.mkv", "Judul - NCOP1.mkv", "Judul"),
+        ] {
+            assert_eq!(renamed(from, "", to).await, expected, "{to}");
+        }
+    }
+
+    #[tokio::test]
+    async fn moved_episode_keeps_its_progress() {
+        // Numbered by hand or by TMDB. The place of a file does not change that.
+        let sql = "UPDATE media_file SET season = 2, episode = 1";
+        for to in [
+            "Baru\\[Grup] Judul - 25.mkv",
+            "[Lain] Judul - 25 [1080p].mkv",
+        ] {
+            assert_eq!(
+                renamed("[Grup] Judul - 25.mkv", sql, to).await,
+                "Judul S2 E1",
+                "{to}"
+            );
+        }
+        let to = "Judul\\Season 3\\[Grup] Judul - 25.mkv";
+        assert_eq!(
+            renamed("[Grup] Judul - 25.mkv", "", to).await,
+            "Judul S3 E25"
+        );
+    }
+
+    #[tokio::test]
+    async fn renamed_locked_episode_keeps_its_number() {
+        let sql = "UPDATE media_file SET placement_locked = 1";
+        assert_eq!(
+            renamed("Judul S01E01.mkv", sql, "Judul S02E03.mkv").await,
+            "Judul S1 E1"
+        );
+    }
+
+    #[tokio::test]
+    async fn renamed_film_gets_no_number() {
+        let sql = "UPDATE movie SET match_state = 'matched'";
+        assert_eq!(
+            renamed("Judul.mkv", sql, "Judul S01E01.mkv").await,
+            "film Judul"
+        );
     }
 
     #[tokio::test]
