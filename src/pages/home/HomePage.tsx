@@ -80,7 +80,7 @@ function Dashboard({
       <h1 className="sr-only">{t("nav.home")}</h1>
       {hero === undefined ? <div className={HERO_HEIGHT} /> : hero && <Hero movie={hero} />}
       <div className="mt-8 space-y-6">
-        <MovieRow title={t("home.continue")} movies={started} />
+        <MovieRow title={t("home.continue")} movies={started} continuing />
         <MovieRow title={t("home.added")} to="/recently-added" movies={added} />
         <MovieRow title={t("nav.recentlyWatched")} to="/recently-watched" movies={watched} />
         <MovieRow title={t("nav.watchlist")} to="/watchlist" movies={watchlist} />
@@ -105,13 +105,23 @@ function Dashboard({
   );
 }
 
-function MovieRow({ title, to, movies }: { title: string; to?: string; movies: Movie[] }) {
+function MovieRow({
+  title,
+  to,
+  movies,
+  continuing,
+}: {
+  title: string;
+  to?: string;
+  movies: Movie[];
+  continuing?: boolean;
+}) {
   if (movies.length === 0) return null;
   const queue = movies.filter((movie) => movie.status === "available").map((movie) => movie.id);
   return (
     <Carousel title={title} to={to} itemClassName="w-40">
       {movies.map((movie) => (
-        <MovieCard key={movie.id} movie={movie} queue={queue} />
+        <MovieCard key={movie.id} movie={movie} queue={queue} continuing={continuing} />
       ))}
     </Carousel>
   );
