@@ -27,6 +27,7 @@ use crate::{
     ffprobe::ProbeInfo,
     filename::{ParsedName, normalize_title, parse_name},
     library::{is_within, path_from_root, text},
+    metadata::move_to_title,
     settings::settings,
     volume::{Volumes, resolve},
 };
@@ -317,6 +318,7 @@ pub async fn scan_folder(ctx: &ScanContext, folder_id: &str) -> AppResult<ScanSu
             summary.missing += 1;
         }
     }
+    regroup(&mut tx, folder_id, &episodes).await?;
     tx.commit().await?;
 
     sqlx::query("UPDATE library_folder SET last_scanned_at = ? WHERE id = ?")
@@ -887,6 +889,40 @@ async fn find_or_add_series(
         return Ok(id);
     }
     add_title(conn, "series", &name.title, name.year, None).await
+}
+
+/// Moves films that turn out to be episodes into their series: films from before ReelVault knew
+/// series, and the first episodes of one that comes out weekly. A film the user or TMDB knows as
+/// a film stays one.
+async fn regroup(
+    conn: &mut SqliteConnection,
+    folder_id: &str,
+    episodes: &Episodes,
+) -> AppResult<()> {
+    let films: Vec<(String, String)> = sqlx::query_as(
+        "SELECT f.id, f.rel_path FROM media_file f JOIN movie m ON m.id = f.movie_id
+         WHERE f.library_folder_id = ? AND f.placement_locked = 0 AND m.kind = 'movie'
+            AND m.match_state NOT IN ('matched', 'manual') AND m.locked_fields_json = '[]'
+         ORDER BY f.rel_path",
+    )
+    .bind(folder_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (id, rel_path) in films {
+        let Some(name) = episodes.get(&rel_path) else {
+            continue;
+        };
+        let series = find_or_add_series(conn, folder_id, episodes, name).await?;
+        sqlx::query("UPDATE media_file SET season = ?, episode = ?, episode_end = ? WHERE id = ?")
+            .bind(season_of(name))
+            .bind(name.episode)
+            .bind(name.episode_end)
+            .bind(&id)
+            .execute(&mut *conn)
+            .await?;
+        move_to_title(conn, &[id], &series).await?;
+    }
+    Ok(())
 }
 
 /// The series of this title. Years count only when both sides have one.
@@ -1599,6 +1635,145 @@ pub(crate) mod tests {
         lib.write("[Grup] Kimetsu - 02.mkv");
         lib.scan().await;
         assert_eq!(lib.count("movie").await, 1);
+    }
+
+    /// Scans three episodes, then puts them back to three films, as a version without series had them.
+    async fn old_library() -> Library {
+        let lib = library().await;
+        for n in 1..=3 {
+            lib.write(&format!("Judul - 0{n}.mkv"));
+        }
+        lib.scan().await;
+        change(
+            &lib,
+            "INSERT INTO movie (id, title, created_at, updated_at)
+             SELECT 'film ' || episode, 'Judul - 0' || episode, '2026-01-0' || episode || 'T00:00:00Z', '2026' FROM media_file;
+             UPDATE media_file SET movie_id = 'film ' || episode;
+             UPDATE media_file SET season = NULL, episode = NULL;
+             DELETE FROM movie_fts;
+             DELETE FROM movie WHERE kind = 'series'",
+        )
+        .await;
+        lib
+    }
+
+    const ONE_SERIES: [&str; 3] = [
+        "Judul S1 E1 < Judul - 01.mkv",
+        "Judul S1 E2 < Judul - 02.mkv",
+        "Judul S1 E3 < Judul - 03.mkv",
+    ];
+
+    #[tokio::test]
+    async fn old_episode_films_move_into_a_series() {
+        let lib = old_library().await;
+        add_progress(&lib, "Judul - 02.mkv", 600).await;
+        change(
+            &lib,
+            "UPDATE movie SET favorited_at = '2026-02-01' WHERE id = 'film 2'",
+        )
+        .await;
+        lib.scan().await;
+        assert_eq!(placed(&lib).await, ONE_SERIES);
+        assert_eq!(
+            progress_of(&lib.ctx.pool, "Judul - 02.mkv").await,
+            Some(600)
+        );
+        let series: Vec<(Option<String>, String)> =
+            sqlx::query_as("SELECT favorited_at, created_at FROM movie")
+                .fetch_all(&lib.ctx.pool)
+                .await
+                .unwrap();
+        let expected = (Some("2026-02-01".into()), "2026-01-01T00:00:00Z".into());
+        assert_eq!(series, [expected]);
+        lib.scan().await;
+        assert_eq!(placed(&lib).await, ONE_SERIES, "nothing left to do");
+    }
+
+    #[tokio::test]
+    async fn third_weekly_episode_pulls_in_the_first_two() {
+        let lib = library().await;
+        lib.write("Judul - 01.mkv");
+        lib.write("Judul - 02.mkv");
+        lib.scan().await;
+        assert_eq!(placed(&lib).await[0], "film Judul - 01 < Judul - 01.mkv");
+        lib.write("Judul - 03.mkv");
+        lib.scan().await;
+        assert_eq!(placed(&lib).await, ONE_SERIES);
+        assert_eq!(lib.count("movie").await, 1);
+    }
+
+    #[tokio::test]
+    async fn matched_or_edited_film_is_left_alone() {
+        for sql in [
+            "UPDATE movie SET match_state = 'matched' WHERE id = 'film 1'",
+            "UPDATE movie SET match_state = 'manual' WHERE id = 'film 1'",
+            "UPDATE movie SET locked_fields_json = '[\"rating\"]' WHERE id = 'film 1'",
+            "UPDATE media_file SET placement_locked = 1 WHERE movie_id = 'film 1'",
+        ] {
+            let lib = old_library().await;
+            change(&lib, sql).await;
+            lib.scan().await;
+            let files = placed(&lib).await;
+            assert_eq!(files[0], "film Judul - 01 < Judul - 01.mkv", "{sql}");
+            assert_eq!(files[1..], ONE_SERIES[1..], "{sql}");
+        }
+    }
+
+    #[tokio::test]
+    async fn film_that_merged_all_episodes_of_a_year_is_split_into_episodes() {
+        let lib = library().await;
+        for n in 1..=3 {
+            lib.write(&format!("Judul.2019.S01E0{n}.mkv"));
+        }
+        lib.scan().await;
+        change(
+            &lib,
+            "UPDATE movie SET kind = 'movie'; UPDATE media_file SET season = NULL, episode = NULL",
+        )
+        .await;
+        lib.scan().await;
+        assert_eq!(lib.count("movie").await, 1);
+        assert!(placed(&lib).await[2].starts_with("Judul (2019) S1 E3 "));
+    }
+
+    #[tokio::test]
+    async fn film_with_another_file_stays() {
+        let lib = old_library().await;
+        lib.write("Lain.mkv");
+        lib.scan().await;
+        change(
+            &lib,
+            "UPDATE movie SET kind = 'movie', favorited_at = '2026-02-01' WHERE kind = 'series';
+             UPDATE media_file SET movie_id = (SELECT id FROM movie WHERE favorited_at IS NOT NULL);",
+        )
+        .await;
+        lib.scan().await;
+        let kinds: Vec<(String, bool)> =
+            sqlx::query_as("SELECT kind, favorited_at IS NOT NULL FROM movie WHERE id IN (SELECT movie_id FROM media_file) ORDER BY kind")
+                .fetch_all(&lib.ctx.pool)
+                .await
+                .unwrap();
+        assert_eq!(kinds, [("movie".into(), true), ("series".into(), false)]);
+    }
+
+    #[tokio::test]
+    async fn hidden_films_make_a_hidden_series() {
+        for (sql, hidden) in [
+            ("UPDATE movie SET hidden_at = '2026'", true),
+            (
+                "UPDATE movie SET hidden_at = '2026' WHERE id = 'film 1'",
+                false,
+            ),
+        ] {
+            let lib = old_library().await;
+            change(&lib, sql).await;
+            lib.scan().await;
+            let found: Vec<bool> = sqlx::query_scalar("SELECT hidden_at IS NOT NULL FROM movie")
+                .fetch_all(&lib.ctx.pool)
+                .await
+                .unwrap();
+            assert_eq!(found, [hidden], "{sql}");
+        }
     }
 
     #[tokio::test]

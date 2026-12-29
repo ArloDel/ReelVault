@@ -354,16 +354,66 @@ pub(crate) async fn change_film(
             .bind(&id)
             .execute(&mut *conn)
             .await?;
-        unindex_movie(conn, &id).await?;
-        sqlx::query("DELETE FROM movie WHERE id = ?")
-            .bind(&id)
-            .execute(&mut *conn)
-            .await?;
+        delete_movie(conn, &id).await?;
     }
     film.save(conn).await?;
     let shown = [film.poster_path, film.backdrop_path];
     old_pictures.retain(|old| !shown.contains(old));
     Ok(old_pictures.into_iter().flatten().collect())
+}
+
+/// Films without files left. Their search entry goes too.
+async fn delete_movie(conn: &mut SqliteConnection, id: &str) -> AppResult<()> {
+    unindex_movie(conn, id).await?;
+    sqlx::query("DELETE FROM movie WHERE id = ?")
+        .bind(id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Puts files under another title. Watch progress belongs to the file and comes along. A title
+/// that has no files left goes, and what the user did to it moves to the new one.
+pub(crate) async fn move_to_title(
+    conn: &mut SqliteConnection,
+    media_ids: &[String],
+    movie_id: &str,
+) -> AppResult<()> {
+    for media_id in media_ids {
+        let old: String = sqlx::query_scalar("SELECT movie_id FROM media_file WHERE id = ?")
+            .bind(media_id)
+            .fetch_one(&mut *conn)
+            .await?;
+        if old == movie_id {
+            continue;
+        }
+        // The first file decides whether a new title is hidden. Later ones can only show it.
+        sqlx::query(
+            "UPDATE movie SET hidden_at = (SELECT hidden_at FROM movie WHERE id = ?1)
+             WHERE id = ?2 AND NOT EXISTS (SELECT 1 FROM media_file WHERE movie_id = ?2)",
+        )
+        .bind(&old)
+        .bind(movie_id)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query("UPDATE media_file SET movie_id = ? WHERE id = ?")
+            .bind(movie_id)
+            .bind(media_id)
+            .execute(&mut *conn)
+            .await?;
+        let has_files: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM media_file WHERE movie_id = ?)")
+                .bind(&old)
+                .fetch_one(&mut *conn)
+                .await?;
+        if !has_files {
+            let mut title = Film::load(conn, movie_id).await?;
+            title.absorb(Film::load(conn, &old).await?);
+            delete_movie(conn, &old).await?;
+            title.save(conn).await?;
+        }
+    }
+    Ok(())
 }
 
 /// The part of a film that lookups and edits work on.
