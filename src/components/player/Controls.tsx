@@ -17,7 +17,8 @@ import {
   VolumeX,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { t } from "@/lib/i18n";
+import type { Kind } from "@/lib/api";
+import { t, tKind } from "@/lib/i18n";
 import {
   addSubtitle,
   selectAudio,
@@ -40,15 +41,17 @@ const SUBTITLE_FILES = ["srt", "ass", "ssa", "vtt"];
 
 /** The bar at the bottom of the player. */
 export function Controls({
+  kind,
   fullscreen,
   onFullscreen,
   onPrevious,
   onNext,
   onMenu,
 }: {
+  kind: Kind;
   fullscreen: boolean;
   onFullscreen: () => void;
-  /** Left out when there is no such film. */
+  /** Left out when there is no such film or episode. */
   onPrevious?: () => void;
   onNext?: () => void;
   onMenu: (open: boolean) => void;
@@ -75,7 +78,7 @@ export function Controls({
       )}
       <Timeline />
       <div className="flex items-center gap-1">
-        <Control label={t("player.previous")} disabled={!onPrevious} onClick={onPrevious}>
+        <Control label={tKind(kind, "player.previous")} disabled={!onPrevious} onClick={onPrevious}>
           <SkipBack className="fill-current" aria-hidden />
         </Control>
         <Control label={t("player.back10")} onClick={() => skip(-10)}>
@@ -91,7 +94,7 @@ export function Controls({
         <Control label={t("player.forward10")} onClick={() => skip(10)}>
           <RotateCw aria-hidden />
         </Control>
-        <Control label={t("player.next")} disabled={!onNext} onClick={onNext}>
+        <Control label={tKind(kind, "player.next")} disabled={!onNext} onClick={onNext}>
           <SkipForward className="fill-current" aria-hidden />
         </Control>
         <Control label={t(player.muted ? "player.unmute" : "player.mute")} onClick={toggleMute} className="ml-3">

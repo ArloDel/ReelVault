@@ -13,6 +13,7 @@ import {
   type AppError,
   type PlaybackInfo,
 } from "@/lib/api";
+import { episodeCode } from "@/lib/episodes";
 import { formatClock } from "@/lib/format";
 import { errorText, t } from "@/lib/i18n";
 import {
@@ -61,6 +62,7 @@ function Player({ request }: { request: PlayRequest }) {
   const showControls = active || menuOpen || player.paused || player.ended || !player.ready || failure !== null;
   const previous = step(request, film, "previous");
   const next = step(request, film, "next");
+  const episode = film?.episode && [episodeCode(film.episode), film.episode.title].filter(Boolean).join(" ");
   const goTo = (other: PlayRequest | undefined) => other && (() => openPlayer(other, true));
   const leave = () => void (window.history.state?.idx > 0 ? navigate(-1) : navigate("/movies"));
 
@@ -167,7 +169,7 @@ function Player({ request }: { request: PlayRequest }) {
   return (
     <main
       data-player
-      aria-label={film?.title ?? t("player.title")}
+      aria-label={film ? [film.title, episode].filter(Boolean).join(" ") : t("player.title")}
       className={cn(
         "dark relative h-full overflow-hidden text-white select-none",
         (!player.ready || failure) && "bg-black",
@@ -221,11 +223,15 @@ function Player({ request }: { request: PlayRequest }) {
           <Control label={t("common.back")} onClick={leave}>
             <ArrowLeft className="size-5" aria-hidden />
           </Control>
-          <p className="truncate font-medium">{film?.title}</p>
+          <div className="min-w-0">
+            <p className="truncate font-medium">{film?.title}</p>
+            {episode && <p className="truncate text-sm text-white/70">{episode}</p>}
+          </div>
         </header>
         <footer className="pointer-events-auto bg-linear-to-t from-black/85 to-transparent px-6 pt-12 pb-4">
           <Controls
             key={film?.mediaFileId}
+            kind={film?.kind ?? "movie"}
             fullscreen={fullscreen}
             onFullscreen={toggleFullscreen}
             onPrevious={goTo(previous)}
