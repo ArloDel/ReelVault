@@ -1,4 +1,7 @@
+use std::collections::HashMap;
+
 use chrono::{SecondsFormat, TimeDelta, Utc};
+use futures_util::future::try_join;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
@@ -225,12 +228,23 @@ async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<
         Sort::RatingDesc => page!("m.rating DESC NULLS LAST, "),
         Sort::WatchedDesc => page!("p.last_watched_at DESC NULLS LAST, "),
     });
-    let mut items: Vec<MovieCard> = bind_filters!(page, query, hidden)
-        // SQLite reads a negative limit as none.
-        .bind(query.limit.unwrap_or(-1))
-        .bind(query.offset)
-        .fetch_all(pool)
-        .await?;
+    let page = async {
+        let cards: Vec<MovieCard> = bind_filters!(page, query, hidden)
+            // SQLite reads a negative limit as none.
+            .bind(query.limit.unwrap_or(-1))
+            .bind(query.offset)
+            .fetch_all(pool)
+            .await?;
+        Ok(cards)
+    };
+    // A full list needs most episodes. Reading them at the same time as the cards is faster than
+    // waiting to know which.
+    let full = query.limit.is_none() && query.kind != Some(Kind::Movie);
+    let (mut items, mut series) = if full {
+        try_join(page, every_episode(pool)).await?
+    } else {
+        (page.await?, HashMap::new())
+    };
     let total = if query.limit.is_none() && query.offset == 0 {
         // Nothing was cut off. Counting would find every film a second time.
         items.len() as i64
@@ -243,15 +257,24 @@ async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<
         .filter(|card| card.kind == Kind::Series)
         .map(|card| &*card.id)
         .collect();
-    if !shown.is_empty() {
-        let mut series = episodes(pool, &shown, false).await?;
-        for card in &mut items {
-            if let Some(episodes) = series.remove(&card.id) {
-                card.show_episodes(&episodes);
-            }
+    if !full && !shown.is_empty() {
+        series = episodes(pool, &shown, false).await?;
+    }
+    for card in &mut items {
+        if let Some(episodes) = series.remove(&card.id) {
+            card.show_episodes(&episodes);
         }
     }
     Ok(MoviePage { items, total })
+}
+
+/// Of every series, without texts.
+async fn every_episode(pool: &SqlitePool) -> AppResult<HashMap<String, Vec<Episode>>> {
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM movie WHERE kind = 'series'")
+        .fetch_all(pool)
+        .await?;
+    let ids: Vec<&str> = ids.iter().map(|id| &**id).collect();
+    episodes(pool, &ids, false).await
 }
 
 impl MovieCard {
