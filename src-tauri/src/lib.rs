@@ -2,6 +2,7 @@ pub mod artwork;
 pub mod autostart;
 pub mod backup;
 pub mod db;
+pub mod episode;
 pub mod error;
 pub mod ffprobe;
 pub mod filename;
