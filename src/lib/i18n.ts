@@ -314,6 +314,12 @@ const en = {
   "settings.about.licenseTitle": "GNU Lesser General Public License 3",
   "error.INVALID_IMPORT": "This is not a ReelVault export, or the file is damaged. Nothing was changed.",
   "error.EXPORT_NAME": "The file name must end with .json.",
+  "season.name": "Season {season}",
+  "season.specials": "Specials",
+  "season.extras": "Extras",
+  "episode.code": "S{season} E{number}",
+  "episode.special": "Special {number}",
+  "episode.name": "Episode {number}",
 };
 
 const id: typeof en = {
@@ -630,6 +636,12 @@ const id: typeof en = {
   "settings.about.licenseTitle": "GNU Lesser General Public License 3",
   "error.INVALID_IMPORT": "Ini bukan file ekspor ReelVault, atau filenya rusak. Tidak ada yang berubah.",
   "error.EXPORT_NAME": "Nama file harus berakhiran .json.",
+  "season.name": "Musim {season}",
+  "season.specials": "Spesial",
+  "season.extras": "Lainnya",
+  "episode.code": "M{season} E{number}",
+  "episode.special": "Spesial {number}",
+  "episode.name": "Episode {number}",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
