@@ -12,7 +12,7 @@ use crate::{
     metadata::{move_to_title, queue_if_unknown},
     movies::Kind,
     playback::PEEK_SEC,
-    scanner::{add_title, find_series},
+    scanner::{add_title, film_of_file, find_series},
 };
 
 /// One episode with all its files, or one extra.
@@ -259,6 +259,34 @@ pub async fn place_episodes(
     queue_if_unknown(&mut tx, &series).await?;
     tx.commit().await?;
     Ok((series, unused))
+}
+
+/// Takes a file out of its series, as a film named after the file. Scans leave it there. Returns
+/// the film, and the pictures nothing shows any more.
+pub async fn make_film(pool: &SqlitePool, media_id: &str) -> AppResult<(String, Vec<String>)> {
+    let mut tx = begin_write(pool).await?;
+    let (current, kind, rel_path, duration): (String, Kind, String, Option<i64>) = sqlx::query_as(
+        "SELECT f.movie_id, m.kind, f.rel_path, f.duration FROM media_file f JOIN movie m ON m.id = f.movie_id
+         WHERE f.id = ?",
+    )
+    .bind(media_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| refused("This file is not in the library"))?;
+    if kind == Kind::Movie {
+        return Ok((current, vec![]));
+    }
+    sqlx::query(
+        "UPDATE media_file SET season = NULL, episode = NULL, episode_end = NULL, placement_locked = 1
+         WHERE id = ?",
+    )
+    .bind(media_id)
+    .execute(&mut *tx)
+    .await?;
+    let film = film_of_file(&mut tx, &rel_path, duration).await?;
+    let unused = move_to_title(&mut tx, &[media_id.to_owned()], &film).await?;
+    tx.commit().await?;
+    Ok((film, unused))
 }
 
 /// Seasons and numbers a user can mean. Leaves room to count on.
@@ -614,6 +642,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn episode_becomes_a_film() {
+        let lib = scanned(&["Judul - 01", "Judul - 02", "Judul - 03"]).await;
+        change(
+            &lib,
+            "UPDATE movie SET favorited_at = '2026';
+             INSERT INTO watch_progress (media_file_id, position_sec, last_watched_at) SELECT id, 600, '2026' FROM media_file",
+        )
+        .await;
+        let id = &ids(&lib, &["Judul - 03"]).await[0];
+        let (film, _) = make_film(&lib.ctx.pool, id).await.unwrap();
+        let expected = [
+            "Judul S1 E1 < Judul - 01.mkv",
+            "Judul S1 E2 < Judul - 02.mkv",
+            "film Judul - 03 < Judul - 03.mkv",
+        ];
+        assert_eq!(placed(&lib).await, expected);
+        // Not pulled back in, also not by the next episode.
+        lib.write("Judul - 04.mkv");
+        lib.scan().await;
+        assert_eq!(placed(&lib).await[..3], expected);
+        // The series is still the favorite, and the film is looked up as one.
+        let found: (Option<String>, String, Option<i64>, i64) = sqlx::query_as(
+            "SELECT m.favorited_at, m.match_state, m.runtime, p.position_sec
+             FROM movie m JOIN media_file f ON f.movie_id = m.id JOIN watch_progress p ON p.media_file_id = f.id
+             WHERE m.id = ?",
+        )
+        .bind(&film)
+        .fetch_one(&lib.ctx.pool)
+        .await
+        .unwrap();
+        assert_eq!(found, (None, "pending".into(), Some(120), 600));
+        // Asked twice, it is the same film.
+        assert_eq!(make_film(&lib.ctx.pool, id).await.unwrap(), (film, vec![]));
+    }
+
+    #[tokio::test]
+    async fn last_episode_leaves_no_empty_series() {
+        let lib = scanned(&["Judul S01E01"]).await;
+        change(
+            &lib,
+            "UPDATE movie SET watchlisted_at = '2026', poster_path = 'mine.jpg'",
+        )
+        .await;
+        let id = &ids(&lib, &["Judul S01E01"]).await[0];
+        let (film, unused) = make_film(&lib.ctx.pool, id).await.unwrap();
+        assert_eq!(unused, ["mine.jpg"]);
+        let titles: Vec<(String, String, Option<String>)> =
+            sqlx::query_as("SELECT id, kind, watchlisted_at FROM movie")
+                .fetch_all(&lib.ctx.pool)
+                .await
+                .unwrap();
+        assert_eq!(titles, [(film, "movie".into(), Some("2026".into()))]);
+    }
+
+    #[tokio::test]
     async fn bad_placement_is_refused() {
         let lib = scanned(&["Judul S01E01", "Film"]).await;
         let film: String = sqlx::query_scalar("SELECT id FROM movie WHERE kind = 'movie'")
@@ -641,6 +724,8 @@ mod tests {
             assert_eq!(error.code(), "PLACEMENT_INVALID", "{case}");
             assert_eq!(placed(&lib).await, before, "{case}");
         }
+        let error = make_film(&lib.ctx.pool, "unknown").await.unwrap_err();
+        assert_eq!(error.code(), "PLACEMENT_INVALID");
         let titles: i64 = sqlx::query_scalar("SELECT count(*) FROM movie")
             .fetch_one(&lib.ctx.pool)
             .await
