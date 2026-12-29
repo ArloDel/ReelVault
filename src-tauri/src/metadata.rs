@@ -1035,6 +1035,7 @@ mod tests {
         artwork::JPG,
         db::test_pool,
         movies::{MovieDetail, MovieQuery, get_detail, get_movies},
+        series::{Target, make_film, place_episodes},
         settings,
         tmdb::fake::{Reply, Server, json as reply},
         volume::FakeVolumes,
@@ -1580,6 +1581,31 @@ mod tests {
         lib.run("UPDATE media_file SET placement_locked = 1").await;
         lib.run_queue().await;
         assert_eq!(lib.places().await, ["1x25", "2x3 Title 10 2x3"]);
+    }
+
+    #[tokio::test]
+    async fn lookup_respects_the_placement() {
+        let files = ["Naruto - 25", "Naruto - 26", "Naruto - 27"];
+        let lib = library_with_series(
+            "Naruto",
+            &files
+                .map(|name| format!("{name} > 1x{}", &name[9..]))
+                .each_ref()
+                .map(|file| &**file),
+        )
+        .await;
+        let pool = &lib.metadata.pool;
+        make_film(pool, files[0]).await.unwrap();
+        let series = Target::SeriesId("s".into());
+        place_episodes(pool, &[files[1].into()], series, 1, 3)
+            .await
+            .unwrap();
+        // Also when the user picks another series and comes back.
+        for tmdb_id in ["10", "20", "10"] {
+            lib.metadata.apply("s", tmdb_id).await.unwrap();
+        }
+        assert_eq!(lib.places().await, ["1x3 Title 10 1x3", "2x3 Title 10 2x3"]);
+        assert_eq!(lib.film("s").await.files.len(), 2);
     }
 
     #[tokio::test]
