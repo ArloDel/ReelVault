@@ -37,6 +37,15 @@ pub struct MovieQuery {
     pub offset: i64,
 }
 
+/// What a row in `movie` is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(rename_all = "lowercase")]
+pub enum Kind {
+    Movie,
+    Series,
+}
+
 #[derive(Debug, Clone, Copy, Deserialize, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
 #[sqlx(rename_all = "lowercase")]
