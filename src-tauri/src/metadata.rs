@@ -511,8 +511,10 @@ impl Numbering {
             }
         }
         for (id, (season, first, last)) in self.places {
+            // The user may have placed it while TMDB was asked.
             sqlx::query(
-                "UPDATE media_file SET season = ?, episode = ?, episode_end = ? WHERE id = ?",
+                "UPDATE media_file SET season = ?, episode = ?, episode_end = ?
+                 WHERE id = ? AND placement_locked = 0",
             )
             .bind(season)
             .bind(first)
@@ -1595,24 +1597,41 @@ mod tests {
         assert_eq!(lib.film("t").await.files.len(), 2);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn file_that_comes_during_the_lookup_is_asked_for_later() {
+    /// A library where something happens while TMDB is asked about season 1.
+    async fn library_that_changes_during_a_lookup(sql: &'static str) -> Library {
         let pool = std::sync::Arc::new(std::sync::OnceLock::<SqlitePool>::new());
         let shared = pool.clone();
         let lib = library_with(move |path| {
             if path.contains("/season/1") {
-                let add = sqlx::raw_sql(
-                    "INSERT OR IGNORE INTO media_file (id, movie_id, library_folder_id, rel_path, file_name, file_size,
-                        modified_at, season, episode) VALUES ('new', 's', 'f', 'Naruto S02E01.mkv', '', 1, '', 2, 1)",
-                )
-                .execute(shared.get().unwrap());
+                let change = sqlx::raw_sql(sql).execute(shared.get().unwrap());
                 let runtime = tokio::runtime::Handle::current();
-                tokio::task::block_in_place(|| runtime.block_on(add)).unwrap();
+                tokio::task::block_in_place(|| runtime.block_on(change)).unwrap();
             }
             tv(path)
         })
         .await;
         pool.set(lib.metadata.pool.clone()).unwrap();
+        lib
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn placement_during_the_lookup_wins() {
+        let lib = library_that_changes_during_a_lookup(
+            "UPDATE media_file SET season = 1, episode = 3, placement_locked = 1",
+        )
+        .await;
+        lib.add_series("s", "Naruto", &["Naruto - 25 > 1x25"]).await;
+        lib.run_queue().await;
+        assert_eq!(lib.places().await, ["1x3 Title 10 1x3"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn file_that_comes_during_the_lookup_is_asked_for_later() {
+        let lib = library_that_changes_during_a_lookup(
+            "INSERT OR IGNORE INTO media_file (id, movie_id, library_folder_id, rel_path, file_name, file_size,
+                modified_at, season, episode) VALUES ('new', 's', 'f', 'Naruto S02E01.mkv', '', 1, '', 2, 1)",
+        )
+        .await;
         lib.add_series("s", "Naruto", &["Naruto S01E01 > 1x1"])
             .await;
         lib.run_queue().await;
