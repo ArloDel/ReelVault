@@ -111,7 +111,7 @@ Perbaikan nomor 2 disempurnakan dan nomor 3 dibuat setelah uji cabut kabel. Kedu
 
 # Uji akhir series (Task 28)
 
-**Hasil: semua lulus, kecuali kecepatan yang belum terbukti.** Lihat "Kecepatan".
+**Hasil: semua lulus.** Yang belum diuji ada di bagian akhir.
 
 Diuji 2026-12-29 di komputer yang sama, dengan versi 0.2.0 yang dipasang lewat installer dan identitas uji `com.reelvault.test`. Video uji dibuat sendiri, 2 menit per file.
 
@@ -145,23 +145,23 @@ Library dibuat dengan 0.1.0 yang dipasang: 2 film dan 7 episode yang masih tampi
 
 10.000 film, 200 series berisi 50 episode, dan 1 dari 20 file pernah diputar. Batasnya 100 ms.
 
-Saat diuji, prosesor laptop tertahan di sekitar 58% dari kecepatan dasarnya. Batas itu datang dari laptopnya, bukan dari aplikasi. Di keadaan itu tes belum lulus. Kedua kolom memakai setelan build yang sama:
+**LULUS** dengan prosesor di 85 sampai 91% dari kecepatan dasarnya. Tes dijalankan tujuh kali berturut-turut, dan angka di bawah adalah yang terburuk dari tujuh itu:
 
-| Query | Sebelum diperbaiki | Sesudah |
-|---|---|---|
-| Semua film dan series | 252 ms | 157 ms |
-| Film saja | 148 ms | 129 ms |
-| Series saja | 146 ms | 74 ms |
-| Cari kata yang cocok dengan semua judul | 284 ms | 160 ms |
-| Cari nama pemeran | 43 ms | 72 ms |
-| Cari dengan semua filter | 134 ms | 139 ms |
-| Terakhir ditonton | 148 ms | 74 ms |
-| Urut rating | 255 ms | 152 ms |
-| Lanjutkan menonton | 162 ms | 72 ms |
+| Query | Waktu |
+|---|---|
+| Semua film dan series | 81 ms |
+| Film saja | 72 ms |
+| Series saja | 31 ms |
+| Cari kata yang cocok dengan semua judul | 93 ms |
+| Cari nama pemeran | 44 ms |
+| Cari dengan semua filter | 90 ms |
+| Terakhir ditonton | 48 ms |
+| Urut rating | 97 ms |
+| Lanjutkan menonton | 47 ms |
 
-Dua pencarian jadi lebih lambat, karena episode kini dibaca bersamaan dengan daftarnya.
+Urut rating mepet ke batas. Saat laptop menahan prosesor di sekitar 58%, tes gagal: empat daftar terbesar dan "Film saja" butuh 115 sampai 162 ms.
 
-Daftar 10.000 film versi lama butuh 75 ms di kecepatan normal dan 128 ms saat prosesor tertahan. Dengan perbandingan itu, yang terlambat di atas kira-kira 94 ms di kecepatan normal. Itu perkiraan, bukan hasil ukur. Tes perlu diulang saat prosesor pulih.
+Query diperbaiki selama task ini. Diukur dengan prosesor tertahan dan setelan build yang sama, semua film dan series turun dari 252 ke 157 ms, dan Lanjutkan menonton dari 162 ke 72 ms. Cari nama pemeran naik dari 43 ke 72 ms, karena episode kini dibaca bersamaan dengan daftarnya.
 
 ## Installer 0.2.0
 
