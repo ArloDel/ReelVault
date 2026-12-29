@@ -1,12 +1,13 @@
 import { memo, useDeferredValue, useRef, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { Check, CheckCheck, Ellipsis, FolderInput, Info, ListChecks, ListOrdered, Play, Undo2 } from "lucide-react";
+import { Check, CheckCheck, Ellipsis, Film, FolderInput, Info, ListChecks, ListOrdered, Play, Undo2 } from "lucide-react";
+import { useNavigate } from "react-router";
 import { Modal } from "@/components/common/Modal";
 import { menuItemClass } from "@/components/movie-card/MovieMenu";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { setMovieDialog } from "@/hooks/useMovieDialog";
 import { useMovieAction } from "@/hooks/useMovies";
-import { setWatched, type Episode, type MovieDetail } from "@/lib/api";
+import { makeFilm, setWatched, type Episode, type MovieDetail } from "@/lib/api";
 import { episodeCode, episodeName, episodeNumber, seasonName, upTo, type Season } from "@/lib/episodes";
 import { formatClock } from "@/lib/format";
 import { errorText, t } from "@/lib/i18n";
@@ -19,6 +20,7 @@ const FIRST_ROWS = 50;
 /** The episodes of one season. A click on a row plays it. Give it the season as its key. */
 export function EpisodeList({ series, season, queue }: { series: MovieDetail; season: Season; queue: string[] }) {
   const openPlayer = useOpenPlayer();
+  const navigate = useNavigate();
   const action = useMovieAction();
   // The first screen comes at once, the rest of a long season right after it.
   const episodes = useDeferredValue(season.episodes, season.episodes.slice(0, FIRST_ROWS));
@@ -31,6 +33,13 @@ export function EpisodeList({ series, season, queue }: { series: MovieDetail; se
   const filesOf = (episode: Episode) => series.files.filter((file) => episode.fileIds.includes(file.id));
   const mark = (episodes: Episode[], watched: boolean) =>
     action.mutate(() => setWatched(episodes.flatMap((episode) => episode.fileIds), watched));
+  const toFilm = ({ fileIds }: Episode) =>
+    action.mutate(async () => {
+      const films: string[] = [];
+      for (const file of fileIds) films.push(await makeFilm(file));
+      // A series that is left without files is gone, so nobody should come back to it.
+      void navigate(`/movies/${films[0]}`, { replace: fileIds.length === series.files.length });
+    });
   const place = (kind: "number" | "series", episode: Episode) => () => {
     dialog.current = () => setMovieDialog({ kind, movieId: series.id, mediaId: episode.fileIds[0] });
   };
@@ -104,6 +113,10 @@ export function EpisodeList({ series, season, queue }: { series: MovieDetail; se
                     <Menu.Item className={menuItemClass} onClick={place("series", episode)}>
                       <FolderInput aria-hidden />
                       {t("place.series")}
+                    </Menu.Item>
+                    <Menu.Item className={menuItemClass} onClick={() => toFilm(episode)}>
+                      <Film aria-hidden />
+                      {t("place.film")}
                     </Menu.Item>
                     <Menu.Item className={menuItemClass} onClick={() => (dialog.current = () => setDetails(episode))}>
                       <Info aria-hidden />
