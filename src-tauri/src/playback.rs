@@ -219,7 +219,7 @@ async fn find_file(
     })
 }
 
-/// Films that were started but not finished, the latest first. Under 30 seconds is only a peek.
+/// Films that were started but not finished, the latest first. A series stays while an episode is left.
 pub async fn continue_watching(pool: &SqlitePool) -> AppResult<Vec<MovieCard>> {
     let watched = MovieQuery {
         recently_watched: true,
@@ -227,7 +227,12 @@ pub async fn continue_watching(pool: &SqlitePool) -> AppResult<Vec<MovieCard>> {
         ..MovieQuery::default()
     };
     let mut films = get_movies(pool, &watched).await?.items;
-    films.retain(|film| !film.completed && film.position_sec >= Some(30));
+    films.retain(|film| {
+        let position = film.position_sec.unwrap_or(0);
+        // The next episode of a series is a finished one when the others are missing.
+        let finished = film.completed || is_completed(position, film.duration_sec.unwrap_or(0));
+        !finished && (position >= PEEK_SEC || film.watched_count > 0)
+    });
     Ok(films)
 }
 
@@ -736,6 +741,62 @@ mod tests {
         delete(&lib, "Dune.mkv");
         open(&lib, None, false).await.unwrap_err();
         assert!(!lib.ctx.paused.load(Ordering::Relaxed));
+    }
+
+    /// Titles in Continue watching, with the code of the episode on the card.
+    async fn started(lib: &Library) -> Vec<String> {
+        let cards = continue_watching(&lib.ctx.pool).await.unwrap();
+        cards
+            .into_iter()
+            .map(|card| match card.next_episode {
+                Some(next) => format!("{} {}x{}", card.title, next.season, next.number),
+                None => card.title,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn continue_watching_shows_a_series_once() {
+        let lib = library_with(&[&SERIES[..], &["Dune.mkv", "Heat.mkv"]].concat()).await;
+        save(&lib, "Dune.mkv", 600, None).await;
+        save(&lib, &stored("S01E01"), 600, None).await;
+        save(&lib, &stored("S01E02"), 600, None).await;
+        save(&lib, "Heat.mkv", 600, None).await;
+        // The latest first.
+        assert_eq!(started(&lib).await, ["Heat", "Naruto 1x2", "Dune"]);
+    }
+
+    #[tokio::test]
+    async fn finished_episode_keeps_the_series_while_one_is_left() {
+        let lib = library_with(&SERIES).await;
+        save(&lib, &stored("S01E01"), 7100, None).await;
+        assert_eq!(started(&lib).await, ["Naruto 1x2"]);
+        // Nothing left to play, also when the last ones are gone.
+        change(
+            &lib,
+            "UPDATE media_file SET status = 'missing' WHERE rel_path NOT LIKE '%S01E01%'",
+        )
+        .await;
+        assert!(started(&lib).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn finished_series_leaves() {
+        let lib = library_with(&SERIES).await;
+        for code in ["S01E01", "S01E02", "S02E01", "S02E02"] {
+            save(&lib, &stored(code), 7100, None).await;
+        }
+        assert!(started(&lib).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn peek_under_30_seconds_does_not_count() {
+        let lib = library_with(&SERIES).await;
+        save(&lib, &stored("S01E02"), 29, None).await;
+        assert!(started(&lib).await.is_empty());
+        save(&lib, &stored("S01E02"), 30, None).await;
+        save(&lib, &stored("S01E01"), 29, None).await;
+        assert_eq!(started(&lib).await, ["Naruto 1x2"]);
     }
 
     #[tokio::test]
