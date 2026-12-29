@@ -158,7 +158,7 @@ async fn find_file(
     resume: bool,
 ) -> AppResult<PlaybackInfo> {
     // Empty for a film.
-    let episodes = episodes(&ctx.pool, &[movie_id])
+    let episodes = episodes(&ctx.pool, &[movie_id], true)
         .await?
         .remove(movie_id)
         .unwrap_or_default();

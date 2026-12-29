@@ -66,10 +66,12 @@ impl Episode {
 }
 
 /// The episodes of these series, by series: seasons first, then specials, then extras by file
-/// name. Files of removed folders are left out.
+/// name. Files of removed folders are left out. `texts` asks for titles and synopses: many series
+/// have a lot of them.
 pub async fn episodes(
     pool: &SqlitePool,
     movie_ids: &[&str],
+    texts: bool,
 ) -> AppResult<HashMap<String, Vec<Episode>>> {
     // Files of one episode come one after another, the best first, as in `MovieDetail.files`.
     // One row per series, its files as JSON: a row per file is slow on a full list.
@@ -83,12 +85,13 @@ pub async fn episodes(
             f.width * f.height DESC NULLS LAST, f.file_name)
          FROM movie m JOIN media_file f ON f.movie_id = m.id
          JOIN library_folder lf ON lf.id = f.library_folder_id
-         LEFT JOIN episode e ON e.movie_id = m.id AND e.season = f.season AND e.number = f.episode
+         LEFT JOIN episode e ON ?2 AND e.movie_id = m.id AND e.season = f.season AND e.number = f.episode
          LEFT JOIN watch_progress p ON p.media_file_id = f.id
-         WHERE m.id IN (SELECT value FROM json_each(?)) AND m.kind = 'series' AND lf.removed_at IS NULL
+         WHERE m.id IN (SELECT value FROM json_each(?1)) AND m.kind = 'series' AND lf.removed_at IS NULL
          GROUP BY m.id",
     )
     .bind(Json(movie_ids))
+    .bind(texts)
     .fetch_all(pool)
     .await?;
 
@@ -428,7 +431,11 @@ mod tests {
     }
 
     async fn of_s(pool: &SqlitePool) -> Vec<Episode> {
-        episodes(pool, &["s"]).await.unwrap().remove("s").unwrap()
+        episodes(pool, &["s"], true)
+            .await
+            .unwrap()
+            .remove("s")
+            .unwrap()
     }
 
     #[tokio::test]
@@ -455,9 +462,9 @@ mod tests {
             ["e2", "e10", "next", "special", "ova", "song-a", "song-b"]
         );
 
-        let both = episodes(&pool, &["s", "t", "film"]).await.unwrap();
+        let both = episodes(&pool, &["s", "t", "film"], true).await.unwrap();
         assert_eq!((both.len(), both["s"].len(), both["t"].len()), (2, 7, 1));
-        assert!(episodes(&pool, &["film"]).await.unwrap().is_empty());
+        assert!(episodes(&pool, &["film"], true).await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -669,7 +676,7 @@ mod tests {
             titles,
             [(series.clone(), Some("2026".into()), "pending".into())]
         );
-        let special = &episodes(&lib.ctx.pool, &[&series]).await.unwrap()[&series][1];
+        let special = &episodes(&lib.ctx.pool, &[&series], true).await.unwrap()[&series][1];
         assert_eq!(special.position_sec, Some(600));
     }
 

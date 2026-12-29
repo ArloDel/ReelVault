@@ -244,7 +244,7 @@ async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<
         .map(|card| &*card.id)
         .collect();
     if !shown.is_empty() {
-        let mut series = episodes(pool, &shown).await?;
+        let mut series = episodes(pool, &shown, false).await?;
         for card in &mut items {
             if let Some(episodes) = series.remove(&card.id) {
                 card.show_episodes(&episodes);
@@ -418,7 +418,7 @@ pub async fn get_detail(
         file.path = text(&folder.join(&file.path))?.to_owned();
         film.files.push(file);
     }
-    film.episodes = episodes(pool, &[movie_id])
+    film.episodes = episodes(pool, &[movie_id], true)
         .await?
         .remove(movie_id)
         .unwrap_or_default();
