@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 use sqlx::{SqlitePool, types::Json};
 
-use crate::error::AppResult;
+use crate::{error::AppResult, playback::PEEK_SEC};
 
 /// One episode with all its files, or one extra.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -31,7 +31,26 @@ pub struct Episode {
     pub last_watched_at: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodeNumber {
+    /// 0 holds the specials.
+    pub season: i64,
+    pub number: i64,
+    /// The last one, when a file holds more than one.
+    pub number_end: Option<i64>,
+}
+
 impl Episode {
+    /// `None` for an extra.
+    pub fn place(&self) -> Option<EpisodeNumber> {
+        Some(EpisodeNumber {
+            season: self.season?,
+            number: self.number?,
+            number_end: self.number_end,
+        })
+    }
+
     /// Neither a special nor an extra.
     pub fn is_regular(&self) -> bool {
         self.season >= Some(1) && self.number.is_some()
@@ -114,8 +133,20 @@ struct EpisodeFile {
     last_watched_at: Option<String>,
 }
 
+/// The episodes before and after this one that can be played. Seasons follow each other; specials
+/// and extras each keep to themselves.
+pub fn neighbors(episodes: &[Episode], index: usize) -> (Option<&Episode>, Option<&Episode>) {
+    let line = |episode: &Episode| (episode.is_regular(), episode.number.is_some());
+    let fits =
+        |episode: &&Episode| line(episode) == line(&episodes[index]) && episode.status != "missing";
+    (
+        episodes[..index].iter().rfind(fits),
+        episodes[index + 1..].iter().find(fits),
+    )
+}
+
 /// The episode that Play starts, as an index: the one watched last while it is not finished, else
-/// the next one that is not. Takes episodes in order. Specials and extras only count when there is
+/// the next one that is not. A peek does not count as watched. Takes episodes in order. Specials and extras only count when there is
 /// nothing else, and a missing file is passed over.
 pub fn next_up(episodes: &[Episode]) -> Option<usize> {
     let of = |wanted: fn(&Episode) -> bool| -> Vec<usize> {
@@ -135,7 +166,10 @@ pub fn next_up(episodes: &[Episode]) -> Option<usize> {
 
     // The later episode wins when a whole season was marked at once.
     let last = (0..line.len())
-        .filter(|at| episodes[line[*at]].last_watched_at.is_some())
+        .filter(|at| {
+            let episode = &episodes[line[*at]];
+            episode.completed || episode.position_sec >= Some(PEEK_SEC)
+        })
         .max_by_key(|at| &episodes[line[*at]].last_watched_at);
     let (before, after) = line.split_at(last.unwrap_or(0));
     after
@@ -275,8 +309,8 @@ mod tests {
         );
     }
 
-    /// `1x02` with marks behind it: `w` watched, `d` done, `m` missing, `o` offline. A digit after
-    /// `w` or `d` tells when. `x` alone is an extra.
+    /// `1x02` with marks behind it: `w` watched, `p` only a peek, `d` done, `m` missing, `o` offline.
+    /// A digit after `w`, `p` or `d` tells when. `x` alone is an extra.
     fn episode(text: &str) -> Episode {
         let mut parts = text.split(' ');
         let name = parts.next().unwrap();
@@ -293,7 +327,7 @@ mod tests {
                 "o" => episode.status = "offline".into(),
                 kind => {
                     episode.completed = kind == "d";
-                    episode.position_sec = Some(600);
+                    episode.position_sec = Some(if kind == "p" { 29 } else { 600 });
                     episode.last_watched_at = Some(mark[1..].into());
                 }
             }
@@ -354,6 +388,12 @@ mod tests {
             ),
             ("only extras", vec!["x", "x"], Some("x")),
             ("only specials", vec!["0x1 d1", "0x2", "x"], Some("0x2")),
+            (
+                "peek at another one",
+                vec!["1x1 p2", "1x2", "1x3 w1"],
+                Some("1x3"),
+            ),
+            ("only a peek", vec!["1x1", "1x2", "1x3 p1"], Some("1x1")),
             ("all missing", vec!["1x1 m", "1x2 m"], Some("1x1")),
             ("empty", vec![], None),
         ] {

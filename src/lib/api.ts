@@ -292,10 +292,16 @@ export interface PlaybackInfo {
   startSec: number;
   /** Null when nobody could tell yet. */
   durationSec: number | null;
+  /** Null for a film, and for an extra of a series. */
+  episode: (EpisodeNumber & { title: string | null }) | null;
+  /** Files of the episodes around this one, for preparePlayback. */
+  previous: string | null;
+  next: string | null;
 }
 
 /**
  * Picks a file: the one asked for, else the one watched last (resume) or the sharpest (play).
+ * Of a series, the episode that is next.
  * A running scan waits until endPlayback(). Rejects with DRIVE_OFFLINE or FILE_MISSING.
  */
 export const preparePlayback = (movieId: string, resume: boolean, mediaId?: string) =>
@@ -310,7 +316,9 @@ export const saveWatchProgress = (mediaId: string, positionSec: number, duration
 export const endPlayback = () => call<void>("end_playback");
 /** Forgets how far a file was played. */
 export const resetProgress = (mediaId: string) => call<void>("reset_progress", { mediaId });
-/** Films started but not finished, the latest first. */
+/** Marks files as watched to the end, or as never played. */
+export const setWatched = (mediaIds: string[], watched: boolean) => call<void>("set_watched", { mediaIds, watched });
+/** Films started but not finished, the latest first. A series stays while an episode is left. */
 export const getContinueWatching = () => call<MovieCard[]>("get_continue_watching");
 
 export interface Settings {
