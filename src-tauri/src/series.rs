@@ -72,27 +72,35 @@ pub async fn episodes(
     movie_ids: &[&str],
 ) -> AppResult<HashMap<String, Vec<Episode>>> {
     // Files of one episode come one after another, the best first, as in `MovieDetail.files`.
-    let files: Vec<EpisodeFile> = sqlx::query_as(
-        "SELECT f.movie_id, f.id, f.season, f.episode AS number, f.episode_end AS number_end, e.title, e.synopsis,
-            f.status, p.position_sec, coalesce(p.duration_sec, f.duration) AS duration_sec,
-            coalesce(p.completed, 0) AS completed, p.last_watched_at
+    // One row per series, its files as JSON: a row per file is slow on a full list.
+    let found: Vec<(String, Json<Vec<EpisodeFile>>)> = sqlx::query_as(
+        "SELECT m.id, json_group_array(json_array(
+            f.id, f.season, f.episode, f.episode_end, e.title, e.synopsis, f.status, p.position_sec,
+            coalesce(p.duration_sec, f.duration), json(iif(p.completed, 'true', 'false')), p.last_watched_at
+         ) ORDER BY f.episode IS NULL, iif(f.episode IS NULL, f.file_name, NULL),
+            f.season = 0, f.season, f.episode, f.episode_end,
+            CASE f.status WHEN 'available' THEN 0 WHEN 'offline' THEN 1 ELSE 2 END,
+            f.width * f.height DESC NULLS LAST, f.file_name)
          FROM movie m JOIN media_file f ON f.movie_id = m.id
          JOIN library_folder lf ON lf.id = f.library_folder_id
          LEFT JOIN episode e ON e.movie_id = m.id AND e.season = f.season AND e.number = f.episode
          LEFT JOIN watch_progress p ON p.media_file_id = f.id
          WHERE m.id IN (SELECT value FROM json_each(?)) AND m.kind = 'series' AND lf.removed_at IS NULL
-         ORDER BY m.id, f.episode IS NULL, iif(f.episode IS NULL, f.file_name, NULL),
-            f.season = 0, f.season, f.episode, f.episode_end,
-            CASE f.status WHEN 'available' THEN 0 WHEN 'offline' THEN 1 ELSE 2 END,
-            f.width * f.height DESC NULLS LAST, f.file_name",
+         GROUP BY m.id",
     )
     .bind(Json(movie_ids))
     .fetch_all(pool)
     .await?;
 
-    let mut series = HashMap::<String, Vec<Episode>>::new();
+    Ok(found
+        .into_iter()
+        .map(|(id, Json(files))| (id, by_episode(files)))
+        .collect())
+}
+
+fn by_episode(files: Vec<EpisodeFile>) -> Vec<Episode> {
+    let mut list = Vec::<Episode>::new();
     for file in files {
-        let list = series.entry(file.movie_id).or_default();
         let same = list.last_mut().filter(|last| {
             file.number.is_some()
                 && (last.season, last.number, last.number_end)
@@ -122,12 +130,12 @@ pub async fn episodes(
             episode.last_watched_at = file.last_watched_at;
         }
     }
-    Ok(series)
+    list
 }
 
-#[derive(sqlx::FromRow)]
+/// Fields in the order of the JSON array.
+#[derive(Deserialize)]
 struct EpisodeFile {
-    movie_id: String,
     id: String,
     season: Option<i64>,
     number: Option<i64>,
