@@ -7,7 +7,7 @@ import { useMovie } from "@/hooks/useMovies";
 import type { MovieDetail } from "@/lib/api";
 import { formatClock } from "@/lib/format";
 import { errorText, t } from "@/lib/i18n";
-import { useOpenPlayer } from "@/lib/playQueue";
+import { fileToPlay, useOpenPlayer } from "@/lib/playQueue";
 import { DetailHead } from "./DetailHead";
 import { FileList } from "./FileList";
 
@@ -40,12 +40,8 @@ export function MovieDetailPage() {
 }
 
 function Detail({ movie }: { movie: MovieDetail }) {
-  // The file watched last goes on, if it can play. Otherwise the first one: playable and sharpest.
-  const watched = movie.files
-    .filter((file) => file.lastWatchedAt && file.status === "available")
-    .sort((a, b) => b.lastWatchedAt!.localeCompare(a.lastWatchedAt!))[0];
   const [picked, setPicked] = useState<string>();
-  const file = movie.files.find((f) => f.id === picked) ?? watched ?? movie.files[0];
+  const file = movie.files.find((f) => f.id === picked) ?? fileToPlay(movie.files);
   const openPlayer = useOpenPlayer();
   const queue: string[] = useLocation().state?.queue ?? [];
   // The file that is selected on this page, never another one.
