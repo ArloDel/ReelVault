@@ -24,8 +24,8 @@ export function MovieDetailPage() {
       <Button
         variant="ghost"
         className="-ml-2.5"
-        // Opened from nowhere, such as a start page: go to the films instead of out of the app.
-        onClick={() => void (window.history.state?.idx > 0 ? navigate(-1) : navigate("/movies"))}
+        // Opened from nowhere, such as a start page: go to the list instead of out of the app.
+        onClick={() => void (window.history.state?.idx > 0 ? navigate(-1) : navigate("..", { relative: "path" }))}
       >
         <ArrowLeft aria-hidden />
         {t("common.back")}

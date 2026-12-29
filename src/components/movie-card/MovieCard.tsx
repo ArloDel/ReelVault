@@ -36,7 +36,7 @@ export function MovieCard({
   return (
     <MovieMenu movie={movie} action={action}>
       <article className="group/card relative">
-        <Link {...link} to={`/movies/${movie.id}`} state={{ queue }} className="block rounded-lg outline-none">
+        <Link {...link} to={`/${movie.kind === "series" ? "series" : "movies"}/${movie.id}`} state={{ queue }} className="block rounded-lg outline-none">
           <Poster
             path={movie.posterPath}
             title={movie.title}

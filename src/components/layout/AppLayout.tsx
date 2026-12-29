@@ -7,6 +7,7 @@ import {
   History,
   House,
   Settings,
+  Tv,
   type LucideIcon,
 } from "lucide-react";
 import { NavLink, Outlet } from "react-router";
@@ -42,6 +43,7 @@ export function AppLayout() {
         <ul className="space-y-1">
           <NavItem to="/" icon={House} label="nav.home" />
           <NavItem to="/movies" icon={Film} label="nav.movies" />
+          <NavItem to="/series" icon={Tv} label="nav.series" />
           <NavItem to="/genres" icon={Clapperboard} label="nav.genres" />
         </ul>
         <h2 id="nav-my-library" className="px-3 pt-6 pb-2 text-xs font-medium text-muted-foreground">

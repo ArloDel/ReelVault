@@ -1,4 +1,4 @@
-import { Bookmark, Film, Heart, History } from "lucide-react";
+import { Bookmark, Film, Heart, History, Tv } from "lucide-react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { StartupGate } from "@/components/layout/StartupGate";
@@ -39,6 +39,20 @@ export default function App() {
               }
             />
             <Route path="movies/:movieId" element={<MovieDetailPage />} />
+            <Route
+              path="series"
+              element={
+                <MoviesPage
+                  key="series"
+                  title="nav.series"
+                  base={{ kind: "series" }}
+                  icon={Tv}
+                  emptyTitle="series.empty"
+                  emptyText="series.emptyHint"
+                />
+              }
+            />
+            <Route path="series/:movieId" element={<MovieDetailPage />} />
             <Route path="genres" element={<GenresPage />} />
             <Route
               path="watchlist"
