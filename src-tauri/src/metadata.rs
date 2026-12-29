@@ -9,7 +9,7 @@ use crate::{
     artwork::Artwork,
     db::begin_write,
     error::{AppError, AppResult},
-    movies::unknown_movie,
+    movies::{Kind, unknown_movie},
     scanner::{now, reindex_movie, unindex_movie},
     settings::{TMDB_API_KEY, get_setting, settings},
     tmdb::{
@@ -336,8 +336,10 @@ pub(crate) async fn change_film(
     change(&mut film);
 
     let twins: Vec<String> =
-        sqlx::query_scalar("SELECT id FROM movie WHERE tmdb_id = ? AND id <> ?")
+        // TMDB numbers films and series separately.
+        sqlx::query_scalar("SELECT id FROM movie WHERE tmdb_id = ? AND kind = ? AND id <> ?")
             .bind(&film.tmdb_id)
+            .bind(film.kind)
             .bind(movie_id)
             .fetch_all(&mut *conn)
             .await?;
@@ -367,6 +369,7 @@ pub(crate) async fn change_film(
 #[derive(sqlx::FromRow)]
 pub(crate) struct Film {
     pub id: String,
+    pub kind: Kind,
     pub title: String,
     pub original_title: Option<String>,
     pub release_year: Option<i32>,
@@ -390,7 +393,7 @@ pub(crate) struct Film {
 impl Film {
     pub async fn load(conn: &mut SqliteConnection, id: &str) -> AppResult<Self> {
         sqlx::query_as(
-            "SELECT id, title, original_title, release_year, synopsis, runtime, rating,
+            "SELECT id, kind, title, original_title, release_year, synopsis, runtime, rating,
                 (SELECT json_group_array(g.name) FROM movie_genre mg JOIN genre g ON g.id = mg.genre_id
                  WHERE mg.movie_id = movie.id) AS genres,
                 directors_json AS directors, cast_json AS \"cast\", poster_path, backdrop_path, tmdb_id, match_state,
@@ -1105,6 +1108,22 @@ mod tests {
         let gone = get_detail(&lib.metadata.pool, &FakeVolumes(vec![]), "1").await;
         assert_eq!(gone.unwrap_err().code(), "MOVIE_UNKNOWN");
         assert_eq!(lib.find("dune").await, 1);
+    }
+
+    #[tokio::test]
+    async fn film_and_series_with_the_same_tmdb_id_stay_apart() {
+        let lib = library().await;
+        for id in ["1", "2", "3"] {
+            lib.add(id, id, None).await;
+        }
+        // TMDB numbers films and series separately, so the same id says nothing here.
+        lib.run("UPDATE movie SET tmdb_id = '1396', kind = iif(id = '1', 'movie', 'series')")
+            .await;
+        lib.edit("1", json!({ "rating": 9 })).await.unwrap();
+        assert_eq!(lib.film("1").await.files.len(), 1);
+        lib.edit("2", json!({ "rating": 8 })).await.unwrap();
+        assert_eq!(lib.film("2").await.files.len(), 2);
+        assert_eq!(lib.film("1").await.rating, Some(9.0));
     }
 
     #[tokio::test]
