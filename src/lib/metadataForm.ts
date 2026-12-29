@@ -23,7 +23,7 @@ function toNumber(text: string, form: RegExp): number | null {
   if (!value) return null;
   return form.test(value) ? Number(value.replace(",", ".")) : NaN;
 }
-const whole = (text: string) => toNumber(text, /^\d{1,5}$/);
+export const whole = (text: string) => toNumber(text, /^\d{1,5}$/);
 const decimal = (text: string) => toNumber(text, /^\d+([.,]\d+)?$/);
 const within = (value: number | null, min: number, max: number) => value === null || (value >= min && value <= max);
 

@@ -1,11 +1,13 @@
 import { memo, useDeferredValue, useRef, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { Check, CheckCheck, Ellipsis, Info, ListChecks, Play, Undo2 } from "lucide-react";
+import { Check, CheckCheck, Ellipsis, Film, FolderInput, Info, ListChecks, ListOrdered, Play, Undo2 } from "lucide-react";
+import { useNavigate } from "react-router";
 import { Modal } from "@/components/common/Modal";
 import { menuItemClass } from "@/components/movie-card/MovieMenu";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { setMovieDialog } from "@/hooks/useMovieDialog";
 import { useMovieAction } from "@/hooks/useMovies";
-import { setWatched, type Episode, type MovieDetail } from "@/lib/api";
+import { makeFilm, setWatched, type Episode, type MovieDetail } from "@/lib/api";
 import { episodeCode, episodeName, episodeNumber, seasonName, upTo, type Season } from "@/lib/episodes";
 import { formatClock } from "@/lib/format";
 import { errorText, t } from "@/lib/i18n";
@@ -18,18 +20,29 @@ const FIRST_ROWS = 50;
 /** The episodes of one season. A click on a row plays it. Give it the season as its key. */
 export function EpisodeList({ series, season, queue }: { series: MovieDetail; season: Season; queue: string[] }) {
   const openPlayer = useOpenPlayer();
+  const navigate = useNavigate();
   const action = useMovieAction();
   // The first screen comes at once, the rest of a long season right after it.
   const episodes = useDeferredValue(season.episodes, season.episodes.slice(0, FIRST_ROWS));
   // One menu for every row: a thousand of them would make a long season slow.
   const [menu] = useState(() => Menu.createHandle<Episode>());
   const opener = useRef<HTMLElement>(null);
-  const wanted = useRef<Episode>(null);
+  const dialog = useRef<() => void>(null);
   const [details, setDetails] = useState<Episode | null>(null);
 
   const filesOf = (episode: Episode) => series.files.filter((file) => episode.fileIds.includes(file.id));
   const mark = (episodes: Episode[], watched: boolean) =>
     action.mutate(() => setWatched(episodes.flatMap((episode) => episode.fileIds), watched));
+  const toFilm = ({ fileIds }: Episode) =>
+    action.mutate(async () => {
+      const films: string[] = [];
+      for (const file of fileIds) films.push(await makeFilm(file));
+      // A series that is left without files is gone, so nobody should come back to it.
+      void navigate(`/movies/${films[0]}`, { replace: fileIds.length === series.files.length });
+    });
+  const place = (kind: "number" | "series", episode: Episode) => () => {
+    dialog.current = () => setMovieDialog({ kind, movieId: series.id, mediaId: episode.fileIds[0] });
+  };
   const seasonDone = season.episodes.every((episode) => episode.completed);
 
   return (
@@ -66,10 +79,10 @@ export function EpisodeList({ series, season, queue }: { series: MovieDetail; se
         }}
         // Only once the menu is gone, and with focus on its button, so the dialog can give it back.
         onOpenChangeComplete={(open) => {
-          if (open || !wanted.current) return;
+          if (open || !dialog.current) return;
           opener.current?.focus();
-          setDetails(wanted.current);
-          wanted.current = null;
+          dialog.current();
+          dialog.current = null;
         }}
       >
         {({ payload: episode }) => (
@@ -93,7 +106,19 @@ export function EpisodeList({ series, season, queue }: { series: MovieDetail; se
                       {t(seasonDone ? "episode.unmarkSeason" : "episode.markSeason", { season: seasonName(season.season) })}
                     </Menu.Item>
                     <Menu.Separator className="-mx-1 my-1 h-px bg-border" />
-                    <Menu.Item className={menuItemClass} onClick={() => (wanted.current = episode)}>
+                    <Menu.Item className={menuItemClass} onClick={place("number", episode)}>
+                      <ListOrdered aria-hidden />
+                      {t("place.number")}
+                    </Menu.Item>
+                    <Menu.Item className={menuItemClass} onClick={place("series", episode)}>
+                      <FolderInput aria-hidden />
+                      {t("place.series")}
+                    </Menu.Item>
+                    <Menu.Item className={menuItemClass} onClick={() => toFilm(episode)}>
+                      <Film aria-hidden />
+                      {t("place.film")}
+                    </Menu.Item>
+                    <Menu.Item className={menuItemClass} onClick={() => (dialog.current = () => setDetails(episode))}>
                       <Info aria-hidden />
                       {t("episode.file")}
                     </Menu.Item>

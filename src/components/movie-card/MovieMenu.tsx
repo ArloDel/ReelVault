@@ -1,6 +1,6 @@
 import { useRef, type ReactElement } from "react";
 import { ContextMenu } from "@base-ui/react/context-menu";
-import { Bookmark, EyeOff, Heart, Pencil, RefreshCw } from "lucide-react";
+import { Bookmark, EyeOff, FolderInput, Heart, Pencil, RefreshCw } from "lucide-react";
 import { setLastHidden } from "@/hooks/useHiddenMovie";
 import { setMovieDialog } from "@/hooks/useMovieDialog";
 import type { useMovieAction } from "@/hooks/useMovies";
@@ -29,14 +29,14 @@ export function MovieMenu({
   children: ReactElement;
 }) {
   const scan = useScan();
-  const edit = useRef(false);
-  const { id, favorite, inWatchlist } = movie;
+  const dialog = useRef<"edit" | "series">(null);
+  const { id, kind, favorite, inWatchlist } = movie;
   return (
     <ContextMenu.Root
       // Only once the menu is gone and the card has focus again, so the dialog can give it back.
       onOpenChangeComplete={(open) => {
-        if (!open && edit.current) setMovieDialog({ kind: "edit", movieId: id });
-        edit.current = false;
+        if (!open && dialog.current) setMovieDialog({ kind: dialog.current, movieId: id });
+        dialog.current = null;
       }}
     >
       <ContextMenu.Trigger render={children} />
@@ -52,10 +52,16 @@ export function MovieMenu({
               {t(inWatchlist ? "movie.unwatchlist" : "movie.watchlist")}
             </ContextMenu.Item>
             <ContextMenu.Separator className="-mx-1 my-1 h-px bg-border" />
-            <ContextMenu.Item className={menuItemClass} onClick={() => (edit.current = true)}>
+            <ContextMenu.Item className={menuItemClass} onClick={() => (dialog.current = "edit")}>
               <Pencil aria-hidden />
               {t("edit.heading")}
             </ContextMenu.Item>
+            {kind === "movie" && (
+              <ContextMenu.Item className={menuItemClass} onClick={() => (dialog.current = "series")}>
+                <FolderInput aria-hidden />
+                {t("place.series")}
+              </ContextMenu.Item>
+            )}
             <ContextMenu.Item
               className={menuItemClass}
               disabled={scan.running}
