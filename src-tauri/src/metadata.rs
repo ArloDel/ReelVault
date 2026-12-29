@@ -591,12 +591,14 @@ async fn delete_movie(conn: &mut SqliteConnection, id: &str) -> AppResult<()> {
 }
 
 /// Puts files under another title. Watch progress belongs to the file and comes along. A title
-/// that has no files left goes, and what the user did to it moves to the new one.
+/// that has no files left goes, and being a favorite and the like moves to the new one. What it
+/// was called does not. Returns the pictures nothing shows any more.
 pub(crate) async fn move_to_title(
     conn: &mut SqliteConnection,
     media_ids: &[String],
     movie_id: &str,
-) -> AppResult<()> {
+) -> AppResult<Vec<String>> {
+    let mut unused = Vec::new();
     for media_id in media_ids {
         let old: String = sqlx::query_scalar("SELECT movie_id FROM media_file WHERE id = ?")
             .bind(media_id)
@@ -626,12 +628,15 @@ pub(crate) async fn move_to_title(
                 .await?;
         if !has_files {
             let mut title = Film::load(conn, movie_id).await?;
-            title.absorb(Film::load(conn, &old).await?);
+            let mut gone = Film::load(conn, &old).await?;
+            unused.extend([gone.poster_path.take(), gone.backdrop_path.take()]);
+            gone.locked.0.clear();
+            title.absorb(gone);
             delete_movie(conn, &old).await?;
             title.save(conn).await?;
         }
     }
-    Ok(())
+    Ok(unused.into_iter().flatten().collect())
 }
 
 /// The part of a film that lookups and edits work on.
@@ -1247,6 +1252,28 @@ mod tests {
         for private in ["Secret", "hidden", "mkv", "E:", "1A2B3C4D"] {
             assert!(!requests.contains(private), "{private}");
         }
+    }
+
+    #[tokio::test]
+    async fn title_that_takes_files_keeps_its_own_details() {
+        let lib = library().await;
+        lib.add("1", "Dune", Some(2021)).await;
+        lib.add("2", "Home Video", None).await;
+        lib.edit("2", json!({ "title": "Mine", "synopsis": "Mine." }))
+            .await
+            .unwrap();
+        lib.run("UPDATE movie SET favorited_at = '2026', poster_path = 'mine.jpg' WHERE id = '2'")
+            .await;
+        let mut db = lib.metadata.pool.acquire().await.unwrap();
+        let unused = move_to_title(&mut db, &["2".into()], "1").await.unwrap();
+        drop(db);
+        assert_eq!(unused, ["mine.jpg"]);
+        let film = lib.film("1").await;
+        assert_eq!((&*film.title, film.synopsis), ("Dune", None));
+        assert_eq!((film.poster_path, film.files.len()), (None, 2));
+        assert!(film.locked_fields.is_empty());
+        assert!(film.favorite);
+        assert_eq!(lib.find("mine").await, 0);
     }
 
     #[tokio::test]
