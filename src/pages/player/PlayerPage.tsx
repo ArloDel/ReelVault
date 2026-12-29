@@ -29,7 +29,7 @@ import {
   unload,
   usePlayer,
 } from "@/lib/mpv";
-import { neighbors, startOf, useOpenPlayer, type PlayRequest } from "@/lib/playQueue";
+import { startOf, step, useOpenPlayer, type PlayRequest } from "@/lib/playQueue";
 import { cn } from "@/lib/utils";
 
 const HIDE_AFTER = 3000;
@@ -59,9 +59,9 @@ function Player({ request }: { request: PlayRequest }) {
 
   const failure = error ?? (player.failed ? { code: "PLAYBACK_FAILED", message: "" } : null);
   const showControls = active || menuOpen || player.paused || player.ended || !player.ready || failure !== null;
-  const { prev, next } = neighbors(request.queue, request.movieId);
-  const goTo = (movieId: string | undefined) =>
-    movieId ? () => openPlayer({ movieId, queue: request.queue }, true) : undefined;
+  const previous = step(request, film, "previous");
+  const next = step(request, film, "next");
+  const goTo = (other: PlayRequest | undefined) => other && (() => openPlayer(other, true));
   const leave = () => void (window.history.state?.idx > 0 ? navigate(-1) : navigate("/movies"));
 
   function toggleFullscreen() {
@@ -228,7 +228,7 @@ function Player({ request }: { request: PlayRequest }) {
             key={film?.mediaFileId}
             fullscreen={fullscreen}
             onFullscreen={toggleFullscreen}
-            onPrevious={goTo(prev)}
+            onPrevious={goTo(previous)}
             onNext={goTo(next)}
             onMenu={setMenuOpen}
           />
