@@ -133,6 +133,18 @@ struct EpisodeFile {
     last_watched_at: Option<String>,
 }
 
+/// The episodes before and after this one that can be played. Seasons follow each other; specials
+/// and extras each keep to themselves.
+pub fn neighbors(episodes: &[Episode], index: usize) -> (Option<&Episode>, Option<&Episode>) {
+    let line = |episode: &Episode| (episode.is_regular(), episode.number.is_some());
+    let fits =
+        |episode: &&Episode| line(episode) == line(&episodes[index]) && episode.status != "missing";
+    (
+        episodes[..index].iter().rfind(fits),
+        episodes[index + 1..].iter().find(fits),
+    )
+}
+
 /// The episode that Play starts, as an index: the one watched last while it is not finished, else
 /// the next one that is not. A peek does not count as watched. Takes episodes in order. Specials and extras only count when there is
 /// nothing else, and a missing file is passed over.

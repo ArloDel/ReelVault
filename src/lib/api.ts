@@ -292,10 +292,16 @@ export interface PlaybackInfo {
   startSec: number;
   /** Null when nobody could tell yet. */
   durationSec: number | null;
+  /** Null for a film, and for an extra of a series. */
+  episode: (EpisodeNumber & { title: string | null }) | null;
+  /** Files of the episodes around this one, for preparePlayback. */
+  previous: string | null;
+  next: string | null;
 }
 
 /**
  * Picks a file: the one asked for, else the one watched last (resume) or the sharpest (play).
+ * Of a series, the episode that is next.
  * A running scan waits until endPlayback(). Rejects with DRIVE_OFFLINE or FILE_MISSING.
  */
 export const preparePlayback = (movieId: string, resume: boolean, mediaId?: string) =>
