@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Settings } from "./api";
-import { initial, parseTracks, playerReducer, settingOptions, type PlayerEvent } from "./mpv";
+import { initial, parseTracks, playerReducer, sameTrack, settingOptions, type PlayerEvent } from "./mpv";
 
 const list = [
   { id: 1, type: "video", codec: "h264", selected: true },
@@ -21,6 +21,19 @@ test("tracks are split into audio and subtitles, with the active one marked", ()
       { id: 2, lang: undefined, title: "Dune.id.srt", selected: false },
     ],
   });
+});
+
+test("the track of the last episode is found again in the next one", () => {
+  const track = (id: number, lang?: string, title?: string) => ({ id, lang, title, selected: false });
+  const picked = track(2, "ind", "Full");
+  // The order differs per file, so the number says little.
+  expect(sameTrack([track(1, "ind", "Signs"), track(2, "eng"), track(3, "ind", "Full")], picked)?.id).toBe(3);
+  expect(sameTrack([track(1, "eng"), track(2, "jpn"), track(3, "ind", "Samudra 02")], picked)?.id).toBe(3);
+  // Tracks that cannot be told apart: the number is all there is.
+  expect(sameTrack([track(1), track(2)], track(2))?.id).toBe(2);
+  expect(sameTrack([track(1, "ind"), track(2, "ind")], picked)?.id).toBe(2);
+  expect(sameTrack([track(1, "eng"), track(2)], picked)).toBeUndefined();
+  expect(sameTrack([track(1, "eng"), track(2, undefined, "Commentary")], track(2))).toBeUndefined();
 });
 
 test("no film means no tracks", () => {
