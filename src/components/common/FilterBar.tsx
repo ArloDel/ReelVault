@@ -74,10 +74,11 @@ export function FilterBar({ base }: { base: MovieQuery }) {
         </label>
       </div>
       <div className="flex flex-wrap gap-2">
-        {!!genres.data?.length && select("genre", t("filter.anyGenre"), genres.data.map((g) => [g.id, g.name]))}
+        {!base.genreIds && !!genres.data?.length && select("genre", t("filter.anyGenre"), genres.data.map((g) => [g.id, g.name]))}
         {select("decade", t("filter.anyYear"), DECADES.map((d) => [d, t(d === "older" ? "filter.older" : "filter.years", { year: d })]))}
         {select("rating", t("filter.anyRating"), RATINGS.map((r) => [String(r), t("filter.ratingFrom", { rating: r })]))}
-        {select("length", t("filter.anyLength"), Object.keys(LENGTHS).map((l) => [l, t(`filter.length.${l}`)]))}
+        {base.kind !== "series" &&
+          select("length", t("filter.anyLength"), Object.keys(LENGTHS).map((l) => [l, t(`filter.length.${l}`)]))}
         {select("resolution", t("filter.anyResolution"), RESOLUTIONS.map((r) => [r, t(`resolution.${r}`)]))}
         {!base.favorites && toggle("favorites")}
         {!base.recentlyWatched && toggle("watched")}
