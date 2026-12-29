@@ -1,4 +1,4 @@
-import { Bookmark, Film, Heart, History, Tv } from "lucide-react";
+import { Bookmark, CalendarPlus, Film, Heart, History, Tv } from "lucide-react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { StartupGate } from "@/components/layout/StartupGate";
@@ -91,6 +91,19 @@ export default function App() {
                   icon={History}
                   emptyTitle="watched.empty"
                   emptyText="watched.emptyHint"
+                />
+              }
+            />
+            <Route
+              path="recently-added"
+              element={
+                <MoviesPage
+                  key="recently-added"
+                  title="home.added"
+                  base={{ sort: "added_desc" }}
+                  icon={CalendarPlus}
+                  emptyTitle="movies.empty"
+                  emptyText="movies.emptyHint"
                 />
               }
             />
