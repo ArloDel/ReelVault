@@ -60,9 +60,8 @@ pub enum Resolution {
 }
 
 /// Films without the value come last. Ties go by title.
-#[derive(Debug, Clone, Copy, Default, Deserialize, sqlx::Type)]
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[sqlx(rename_all = "snake_case")]
 pub enum Sort {
     #[default]
     TitleAsc,
@@ -117,7 +116,7 @@ pub struct MoviePage {
 /// still in the library; `best` ranks the best file of each film with one, `p` is the progress of
 /// the file watched last. Both are gathered once: looking them up per film is slow on a full list.
 macro_rules! matching_films {
-    ($select:literal, $rest:literal) => {
+    ($select:literal $(, $rest:literal)*) => {
         concat!(
             "WITH live AS NOT MATERIALIZED (
                 SELECT f.* FROM media_file f JOIN library_folder lf ON lf.id = f.library_folder_id
@@ -129,7 +128,7 @@ macro_rules! matching_films {
              ),
              -- SQLite takes the other columns from the row that has the max.
              last AS MATERIALIZED (
-                SELECT f.movie_id, w.media_file_id, w.position_sec, w.duration_sec, w.completed,
+                SELECT f.movie_id, w.media_file_id, w.position_sec, coalesce(w.duration_sec, f.duration) AS duration_sec, w.completed,
                     max(w.last_watched_at) AS last_watched_at
                 FROM watch_progress w CROSS JOIN live f ON f.id = w.media_file_id GROUP BY f.movie_id
              ) ",
@@ -162,8 +161,26 @@ macro_rules! matching_films {
                 AND (NOT ?11 OR p.media_file_id IS NOT NULL)
                 AND (?12 IS NULL OR m.created_at >= ?12)
                 AND (NOT ?14 OR m.match_state IN ('needs_review', 'not_found'))
-                AND (?15 IS NULL OR m.kind = ?15) ",
-            $rest
+                AND (?15 IS NULL OR m.kind = ?15) "
+            $(, $rest)*
+        )
+    };
+}
+
+/// One page of cards, ordered by `$first` and then by title. An order picked inside the query is
+/// slow on a full list.
+macro_rules! page {
+    ($first:literal) => {
+        matching_films!(
+            "SELECT m.id, m.kind, m.title, m.release_year, m.runtime, m.rating, m.poster_path,
+                CASE best.rank WHEN 0 THEN 'available' WHEN 1 THEN 'offline' ELSE 'missing' END AS status,
+                p.position_sec, p.duration_sec,
+                coalesce(p.completed, 0) AS completed,
+                m.favorited_at IS NOT NULL AS favorite,
+                m.watchlisted_at IS NOT NULL AS in_watchlist",
+            "ORDER BY ",
+            $first,
+            "m.title COLLATE NOCASE, m.release_year, m.id LIMIT ?16 OFFSET ?17"
         )
     };
 }
@@ -199,28 +216,16 @@ pub async fn list_hidden(pool: &SqlitePool) -> AppResult<Vec<MovieCard>> {
 }
 
 async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<MoviePage> {
-    let page = sqlx::query_as(matching_films!(
-        "SELECT m.id, m.kind, m.title, m.release_year, m.runtime, m.rating, m.poster_path,
-            CASE best.rank WHEN 0 THEN 'available' WHEN 1 THEN 'offline' ELSE 'missing' END AS status,
-            p.position_sec,
-            coalesce(p.duration_sec, (SELECT duration FROM media_file WHERE id = p.media_file_id)) AS duration_sec,
-            coalesce(p.completed, 0) AS completed,
-            m.favorited_at IS NOT NULL AS favorite,
-            m.watchlisted_at IS NOT NULL AS in_watchlist",
-        "ORDER BY
-            CASE ?16 WHEN 'added_asc' THEN m.created_at END,
-            CASE ?16
-                WHEN 'title_desc' THEN m.title
-                WHEN 'added_desc' THEN m.created_at
-                WHEN 'year_desc' THEN m.release_year
-                WHEN 'rating_desc' THEN m.rating
-                WHEN 'watched_desc' THEN p.last_watched_at
-            END COLLATE NOCASE DESC NULLS LAST,
-            m.title COLLATE NOCASE, m.release_year, m.id
-         LIMIT ?17 OFFSET ?18"
-    ));
+    let page = sqlx::query_as(match query.sort {
+        Sort::TitleAsc => page!(""),
+        Sort::TitleDesc => page!("m.title COLLATE NOCASE DESC, "),
+        Sort::AddedDesc => page!("m.created_at DESC, "),
+        Sort::AddedAsc => page!("m.created_at, "),
+        Sort::YearDesc => page!("m.release_year DESC NULLS LAST, "),
+        Sort::RatingDesc => page!("m.rating DESC NULLS LAST, "),
+        Sort::WatchedDesc => page!("p.last_watched_at DESC NULLS LAST, "),
+    });
     let mut items: Vec<MovieCard> = bind_filters!(page, query, hidden)
-        .bind(query.sort)
         // SQLite reads a negative limit as none.
         .bind(query.limit.unwrap_or(-1))
         .bind(query.offset)
@@ -230,7 +235,7 @@ async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<
         // Nothing was cut off. Counting would find every film a second time.
         items.len() as i64
     } else {
-        let count = sqlx::query_scalar(matching_films!("SELECT count(*)", ""));
+        let count = sqlx::query_scalar(matching_films!("SELECT count(*)"));
         bind_filters!(count, query, hidden).fetch_one(pool).await?
     };
     let shown: Vec<&str> = items
