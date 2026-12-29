@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, slice::from_ref};
 
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
@@ -8,13 +8,16 @@ use crate::{
     artwork::Artwork,
     db::begin_write,
     error::{AppError, AppResult},
-    metadata::{Field, Film, MoviePatch, change_film},
-    scanner::{find_movie, now},
+    metadata::{Field, Film, MoviePatch, change_film, move_to_title, queue_if_unknown},
+    movies::Kind,
+    scanner::{add_title, find_movie, find_series, now},
+    series::PLACES,
     volume::{local_dir, local_file},
 };
 
 const FORMAT: &str = "reelvault-library";
-const VERSION: u32 = 1;
+/// 2 knows series. Everything it added may be missing, so 1 can still be read.
+const VERSION: u32 = 2;
 const MAX_SIZE: u64 = 500 * 1024 * 1024;
 
 /// What the user knows about their films, without the films, the pictures, and the settings.
@@ -31,6 +34,8 @@ struct Export {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SavedFilm {
+    #[serde(default = "film")]
+    kind: Kind,
     title: String,
     original_title: Option<String>,
     release_year: Option<i32>,
@@ -55,11 +60,22 @@ struct SavedFilm {
     files: Vec<SavedFile>,
 }
 
+/// Every title was a film in version 1.
+fn film() -> Kind {
+    Kind::Movie
+}
+
 /// A file is known by its fingerprint. Its name and place are private and not needed.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SavedFile {
     fingerprint: Option<String>,
+    season: Option<i64>,
+    episode: Option<i64>,
+    episode_end: Option<i64>,
+    /// The user put it there, so it goes there in the other library too.
+    #[serde(default)]
+    placement_locked: bool,
     progress: Option<SavedProgress>,
 }
 
@@ -102,7 +118,7 @@ pub async fn export(pool: &SqlitePool, path: &Path) -> AppResult<()> {
     for id in ids {
         let film = Film::load(&mut tx, &id).await?;
         let files = sqlx::query_as::<_, FileRow>(
-            "SELECT f.fingerprint, p.position_sec, p.duration_sec, p.completed, p.last_watched_at
+            "SELECT f.fingerprint, f.season, f.episode, f.episode_end, f.placement_locked, p.position_sec, p.duration_sec, p.completed, p.last_watched_at
              FROM media_file f LEFT JOIN watch_progress p ON p.media_file_id = f.id
              WHERE f.movie_id = ? ORDER BY f.fingerprint",
         )
@@ -139,6 +155,10 @@ fn bad_name() -> AppError {
 #[derive(sqlx::FromRow)]
 struct FileRow {
     fingerprint: Option<String>,
+    season: Option<i64>,
+    episode: Option<i64>,
+    episode_end: Option<i64>,
+    placement_locked: bool,
     position_sec: Option<i64>,
     duration_sec: Option<i64>,
     completed: Option<bool>,
@@ -148,6 +168,7 @@ struct FileRow {
 impl SavedFilm {
     fn new(film: Film, files: Vec<FileRow>) -> Self {
         Self {
+            kind: film.kind,
             title: film.title,
             original_title: film.original_title,
             release_year: film.release_year,
@@ -179,6 +200,10 @@ impl From<FileRow> for SavedFile {
     fn from(row: FileRow) -> Self {
         Self {
             fingerprint: row.fingerprint,
+            season: row.season,
+            episode: row.episode,
+            episode_end: row.episode_end,
+            placement_locked: row.placement_locked,
             progress: row.last_watched_at.map(|last_watched_at| SavedProgress {
                 position_sec: row.position_sec.unwrap_or(0),
                 duration_sec: row.duration_sec,
@@ -199,30 +224,54 @@ pub async fn import(pool: &SqlitePool, artwork: &Artwork, path: &Path) -> AppRes
     let mut unused = Vec::new();
     let mut tx = begin_write(pool).await?;
     for saved in &films {
-        let Some((movie_id, by_name)) = find(&mut tx, saved).await? else {
+        let mut known = Vec::with_capacity(saved.files.len());
+        for file in &saved.files {
+            known.push(KnownFile::find(&mut tx, file).await?);
+        }
+        // Files the user moved in the other library and not in this one.
+        let moves: Vec<(&SavedFile, &KnownFile)> = saved
+            .files
+            .iter()
+            .zip(&known)
+            .filter_map(|(file, known)| Some((file, known.as_ref()?)))
+            .filter(|(file, known)| file.placement_locked && !known.placement_locked)
+            .collect();
+        let mut title = find(&mut tx, saved, &known).await?;
+        if title.is_none() && !moves.is_empty() {
+            let (year, runtime) = (saved.release_year, saved.runtime);
+            let id = add_title(&mut tx, saved.kind, &saved.title, year, runtime).await?;
+            title = Some((id, false));
+        }
+        if title.is_none() && known.iter().all(Option::is_none) {
             summary.unmatched += 1;
             continue;
-        };
+        }
         summary.matched += 1;
-        unused.extend(change_film(&mut tx, &movie_id, |film| film.restore(saved)).await?);
-        // Another copy of the film: its best file goes on where the old one stopped.
-        let stand_in: Option<String> = if by_name {
-            sqlx::query_scalar(
-                "SELECT id FROM media_file WHERE movie_id = ?
-                 ORDER BY width * height DESC NULLS LAST, file_name LIMIT 1",
-            )
-            .bind(&movie_id)
-            .fetch_optional(&mut *tx)
-            .await?
-        } else {
-            None
-        };
-        for file in &saved.files {
-            if let Some(progress) = &file.progress {
-                let known = find_file(&mut tx, file).await?.map(|(id, _)| id);
-                if let Some(id) = known.or_else(|| stand_in.clone()) {
-                    progress.restore(&mut tx, &id).await?;
+        if let Some((movie_id, _)) = &title {
+            for (file, known) in &moves {
+                file.place(&mut tx, &known.id).await?;
+                unused.extend(move_to_title(&mut tx, from_ref(&known.id), movie_id).await?);
+            }
+            unused.extend(change_film(&mut tx, movie_id, |film| film.restore(saved)).await?);
+            if !moves.is_empty() {
+                queue_if_unknown(&mut tx, movie_id).await?;
+            }
+        }
+        for (file, known) in saved.files.iter().zip(known) {
+            let Some(progress) = &file.progress else {
+                continue;
+            };
+            let id = match (known, &title) {
+                (Some(known), _) => Some(known.id),
+                // Another copy: its best file goes on where the old one stopped.
+                (None, Some((movie_id, _))) if saved.kind == Kind::Series => {
+                    best_file(&mut tx, movie_id, file.season, file.episode).await?
                 }
+                (None, Some((movie_id, true))) => best_file(&mut tx, movie_id, None, None).await?,
+                _ => None,
+            };
+            if let Some(id) = id {
+                progress.restore(&mut tx, &id).await?;
             }
         }
     }
@@ -233,38 +282,78 @@ pub async fn import(pool: &SqlitePool, artwork: &Artwork, path: &Path) -> AppRes
     Ok(summary)
 }
 
-/// The film an export talks about, and whether only its name gave it away.
-async fn find(conn: &mut SqliteConnection, saved: &SavedFilm) -> AppResult<Option<(String, bool)>> {
-    for file in &saved.files {
-        if let Some((_, movie_id)) = find_file(conn, file).await? {
-            return Ok(Some((movie_id, false)));
-        }
+/// The title an export talks about, and whether only its name gave it away. None as well when its
+/// files are here as something else: a film of an old export can be an episode by now.
+async fn find(
+    conn: &mut SqliteConnection,
+    saved: &SavedFilm,
+    known: &[Option<KnownFile>],
+) -> AppResult<Option<(String, bool)>> {
+    let same = saved.files.iter().zip(known).find_map(|(file, known)| {
+        let known = known.as_ref()?;
+        // A file the user moved, here or there, says nothing about the series around it.
+        let moved = file.placement_locked || known.placement_locked;
+        let same = known.kind == saved.kind && (known.kind == Kind::Movie || !moved);
+        same.then(|| known.movie_id.clone())
+    });
+    if let Some(movie_id) = same {
+        return Ok(Some((movie_id, false)));
     }
-    let Some(year) = saved.release_year else {
-        return Ok(None);
-    };
     for title in [Some(&saved.title), saved.original_title.as_ref()]
         .into_iter()
         .flatten()
     {
-        if let Some(movie_id) = find_movie(conn, title, year).await? {
+        let found = match (saved.kind, saved.release_year) {
+            (Kind::Series, year) => find_series(conn, title, year).await?,
+            (Kind::Movie, Some(year)) => find_movie(conn, title, year).await?,
+            // Too many films share a title.
+            (Kind::Movie, None) => None,
+        };
+        if let Some(movie_id) = found {
             return Ok(Some((movie_id, true)));
         }
     }
     Ok(None)
 }
 
-/// Ids of a file with this content and of its film.
-async fn find_file(
+/// The best file of a film, or of one episode.
+async fn best_file(
     conn: &mut SqliteConnection,
-    file: &SavedFile,
-) -> AppResult<Option<(String, String)>> {
-    Ok(sqlx::query_as(
-        "SELECT id, movie_id FROM media_file WHERE fingerprint = ? ORDER BY status = 'available' DESC LIMIT 1",
+    movie_id: &str,
+    season: Option<i64>,
+    episode: Option<i64>,
+) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT f.id FROM media_file f JOIN movie m ON m.id = f.movie_id
+         WHERE m.id = ? AND (m.kind = 'movie' OR (f.season = ? AND f.episode = ?))
+         ORDER BY f.width * f.height DESC NULLS LAST, f.file_name LIMIT 1",
     )
-    .bind(&file.fingerprint)
+    .bind(movie_id)
+    .bind(season)
+    .bind(episode)
     .fetch_optional(conn)
     .await?)
+}
+
+/// A file here with the same content as one in the export.
+#[derive(sqlx::FromRow)]
+struct KnownFile {
+    id: String,
+    movie_id: String,
+    kind: Kind,
+    placement_locked: bool,
+}
+
+impl KnownFile {
+    async fn find(conn: &mut SqliteConnection, file: &SavedFile) -> AppResult<Option<Self>> {
+        Ok(sqlx::query_as(
+            "SELECT f.id, f.movie_id, m.kind, f.placement_locked FROM media_file f JOIN movie m ON m.id = f.movie_id
+             WHERE f.fingerprint = ? ORDER BY f.status = 'available' DESC LIMIT 1",
+        )
+        .bind(&file.fingerprint)
+        .fetch_optional(conn)
+        .await?)
+    }
 }
 
 /// Reads an export and checks all of it, before anything changes.
@@ -280,7 +369,7 @@ fn read(path: &Path) -> AppResult<Vec<SavedFilm>> {
     }
     let export: Export = serde_json::from_slice(&std::fs::read(&path)?).map_err(|_| invalid())?;
     let good = export.format == FORMAT
-        && export.version == VERSION
+        && (1..=VERSION).contains(&export.version)
         && export.films.iter().all(SavedFilm::is_valid);
     good.then_some(export.films).ok_or_else(invalid)
 }
@@ -297,9 +386,11 @@ impl SavedFilm {
             && is_time(&self.created_at)
             && times.into_iter().flatten().all(|time| is_time(time))
             && self.files.iter().all(|file| {
-                file.progress
-                    .as_ref()
-                    .is_none_or(|p| p.position_sec >= 0 && is_time(&p.last_watched_at))
+                file.is_placed_well()
+                    && file
+                        .progress
+                        .as_ref()
+                        .is_none_or(|p| p.position_sec >= 0 && is_time(&p.last_watched_at))
             })
     }
 
@@ -355,6 +446,33 @@ impl Film {
             }
         }
         self.created_at = self.created_at.clone().min(saved.created_at.clone());
+    }
+}
+
+impl SavedFile {
+    /// Only what the database takes.
+    fn is_placed_well(&self) -> bool {
+        let numbers = [self.season, self.episode, self.episode_end];
+        numbers
+            .iter()
+            .flatten()
+            .all(|number| PLACES.contains(number))
+            && (self.episode.is_none() || self.season.is_some())
+            && (self.episode_end.is_none() || self.episode_end > self.episode)
+    }
+
+    /// Gives a file here the number it has in the export. Scans and lookups leave it there.
+    async fn place(&self, conn: &mut SqliteConnection, media_id: &str) -> AppResult<()> {
+        sqlx::query(
+            "UPDATE media_file SET season = ?, episode = ?, episode_end = ?, placement_locked = 1 WHERE id = ?",
+        )
+        .bind(self.season)
+        .bind(self.episode)
+        .bind(self.episode_end)
+        .bind(media_id)
+        .execute(conn)
+        .await?;
+        Ok(())
     }
 }
 
@@ -424,6 +542,7 @@ mod tests {
         movies::{get_movies, set_favorite},
         playback::save_progress,
         scanner::tests::{Library, library},
+        series::{Target, make_film, place_episodes},
         settings::{TMDB_API_KEY, update},
     };
 
@@ -580,6 +699,215 @@ mod tests {
         assert_eq!(new.text(progress).await.unwrap(), "900");
     }
 
+    /// Every title with its marks and files: `title kind favorite [season x episode:position]`.
+    async fn state(library: &Library) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT m.title || ' ' || m.kind || iif(m.favorited_at IS NULL, '', ' favorite') || ' '
+                || group_concat(coalesce(f.season || 'x' || f.episode, '-') || iif(f.placement_locked, '!', '')
+                    || coalesce(':' || p.position_sec, ''), ' ' ORDER BY f.season, f.episode)
+             FROM movie m JOIN media_file f ON f.movie_id = m.id
+             LEFT JOIN watch_progress p ON p.media_file_id = f.id
+             GROUP BY m.id ORDER BY m.title",
+        )
+        .fetch_all(&library.ctx.pool)
+        .await
+        .unwrap()
+    }
+
+    const SAMUDRA: [&str; 3] = ["Samudra - 01.mkv", "Samudra - 02.mkv", "Samudra - 03.mkv"];
+
+    /// Watches the first episodes, each up to its number times 100 seconds.
+    async fn watch(library: &Library, episodes: i64) {
+        sqlx::query(
+            "INSERT INTO watch_progress (media_file_id, position_sec, duration_sec, last_watched_at)
+             SELECT id, episode * 100, 7200, '2026-01-01T00:00:00.000Z' FROM media_file WHERE episode <= ?",
+        )
+        .bind(episodes)
+        .execute(&library.ctx.pool)
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn series_round_trip() {
+        let old = scanned(&SAMUDRA).await;
+        old.run("UPDATE movie SET favorited_at = '2026-01-01T00:00:00.000Z'")
+            .await;
+        watch(&old, 2).await;
+        let export = old.export().await;
+        assert_eq!(export["version"], 2);
+        let series = &export["films"][0];
+        assert_eq!(series["kind"], "series");
+        let mut files = series["files"].as_array().unwrap().clone();
+        files.sort_by_key(|file| file["episode"].as_i64());
+        let place = |file: &Value| {
+            let (season, episode) = (&file["season"], &file["episode"]);
+            json!([season, episode, file["episodeEnd"], file["placementLocked"]])
+        };
+        assert_eq!(place(&files[2]), json!([1, 3, null, false]));
+
+        let new = scanned(&SAMUDRA).await;
+        let summary = new.import(&serde_json::to_vec(&export).unwrap()).await;
+        assert_eq!(summary.unwrap().matched, 1);
+        assert_eq!(
+            state(&new).await,
+            ["Samudra series favorite 1x1:100 1x2:200 1x3"]
+        );
+    }
+
+    #[tokio::test]
+    async fn version_1_still_imports() {
+        let library = scanned(&["Dune (2021).mkv"]).await;
+        library.run("UPDATE movie SET synopsis = 'Old.'").await;
+        let mut export = library.export().await;
+        export["version"] = json!(1);
+        let film = export["films"][0].as_object_mut().unwrap();
+        film.remove("kind");
+        for file in film["files"].as_array_mut().unwrap() {
+            file.as_object_mut()
+                .unwrap()
+                .retain(|key, _| ["fingerprint", "progress"].contains(&key.as_str()));
+        }
+        library.run("UPDATE movie SET synopsis = 'New.'").await;
+        let content = serde_json::to_vec(&export).unwrap();
+        assert_eq!(library.import(&content).await.unwrap().matched, 1);
+        let synopsis = library.text("SELECT synopsis FROM movie").await;
+        assert_eq!(synopsis.unwrap(), "Old.");
+    }
+
+    #[tokio::test]
+    async fn version_3_is_refused() {
+        let library = scanned(&["Dune (2021).mkv"]).await;
+        let mut export = library.export().await;
+        export["version"] = json!(3);
+        let content = serde_json::to_vec(&export).unwrap();
+        let error = library.import(&content).await.unwrap_err();
+        assert_eq!(error.code(), "INVALID_IMPORT");
+    }
+
+    #[tokio::test]
+    async fn old_export_of_episode_films_restores_progress_only() {
+        let old = scanned(&SAMUDRA).await;
+        watch(&old, 2).await;
+        let mut export = old.export().await;
+        // Before ReelVault knew series, every episode was a film.
+        let series = export["films"][0].clone();
+        let films = series["files"].as_array().unwrap().iter().map(|file| {
+            let mut film = series.clone();
+            film.as_object_mut().unwrap().remove("kind");
+            film["title"] = json!(format!("Samudra - 0{}", file["episode"]));
+            film["synopsis"] = json!("Only this one.");
+            film["favoritedAt"] = json!("2026-01-01T00:00:00.000Z");
+            film["files"] =
+                json!([{ "fingerprint": file["fingerprint"], "progress": file["progress"] }]);
+            film
+        });
+        export["films"] = films.collect();
+        export["version"] = json!(1);
+
+        let new = scanned(&SAMUDRA).await;
+        let content = serde_json::to_vec(&export).unwrap();
+        assert_eq!(new.import(&content).await.unwrap().matched, 3);
+        assert_eq!(state(&new).await, ["Samudra series 1x1:100 1x2:200 1x3"]);
+        assert_eq!(new.text("SELECT synopsis FROM movie").await, None);
+    }
+
+    #[tokio::test]
+    async fn other_copy_of_a_series_matches_by_number() {
+        let old = scanned(&SAMUDRA).await;
+        old.write("Samudra - 04.mkv");
+        old.write("Samudra - NCOP1.mkv");
+        old.scan().await;
+        old.run("UPDATE movie SET favorited_at = '2026-01-01T00:00:00.000Z'")
+            .await;
+        watch(&old, 4).await;
+        old.run("DELETE FROM watch_progress WHERE position_sec = 100;
+             INSERT INTO watch_progress SELECT id, 50, 90, 0, '2026-02-01T00:00:00.000Z' FROM media_file WHERE episode IS NULL")
+            .await;
+        let content = serde_json::to_vec(&old.export().await).unwrap();
+
+        // Other files, and only three of them.
+        let new = scanned(
+            &SAMUDRA
+                .map(|file| ["Anime/", file].concat())
+                .each_ref()
+                .map(|f| f.as_str()),
+        )
+        .await;
+        assert_eq!(new.import(&content).await.unwrap().matched, 1);
+        assert_eq!(
+            state(&new).await,
+            ["Samudra series favorite 1x1 1x2:200 1x3:300"]
+        );
+    }
+
+    /// Puts the file of an episode somewhere else, as the user does.
+    async fn place(library: &Library, episode: i64, title: &str, season: i64, first: i64) {
+        let id: String =
+            sqlx::query_scalar("SELECT id FROM media_file WHERE season = 1 AND episode = ?")
+                .bind(episode)
+                .fetch_one(&library.ctx.pool)
+                .await
+                .unwrap();
+        let target = Target::NewTitle(title.into());
+        place_episodes(&library.ctx.pool, &[id], target, season, first)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn locked_placement_comes_back() {
+        let files = [1, 2, 3, 4, 5].map(|n| format!("Samudra - 0{n}.mkv"));
+        let files = files.each_ref().map(|file| file.as_str());
+        let old = scanned(&files).await;
+        watch(&old, 5).await;
+        let film = "SELECT id FROM media_file WHERE episode = 2";
+        make_film(&old.ctx.pool, &old.text(film).await.unwrap())
+            .await
+            .unwrap();
+        place(&old, 3, "Lautan", 1, 1).await;
+        place(&old, 5, "Samudra", 2, 1).await;
+        old.run("UPDATE movie SET favorited_at = '2026-01-01T00:00:00.000Z', hidden_at = '2026-01-01T00:00:00.000Z'
+             WHERE title = 'Lautan'")
+            .await;
+        let expected = [
+            "Lautan series favorite 1x1!:300",
+            "Samudra series 1x1:100 1x4:400 2x1!:500",
+            "Samudra - 02 movie -!:200",
+        ];
+        assert_eq!(state(&old).await, expected);
+        let content = serde_json::to_vec(&old.export().await).unwrap();
+
+        let new = scanned(&files).await;
+        // Twice, because the second time everything is in place already.
+        for _ in 0..2 {
+            assert_eq!(new.import(&content).await.unwrap().matched, 3);
+            assert_eq!(state(&new).await, expected);
+            new.scan().await;
+            assert_eq!(state(&new).await, expected);
+        }
+        let hidden = "SELECT group_concat(title) FROM movie WHERE hidden_at IS NOT NULL";
+        assert_eq!(new.text(hidden).await.unwrap(), "Lautan");
+    }
+
+    #[tokio::test]
+    async fn placement_in_this_library_wins() {
+        let old = scanned(&SAMUDRA).await;
+        watch(&old, 3).await;
+        place(&old, 3, "Lautan", 1, 1).await;
+        let content = serde_json::to_vec(&old.export().await).unwrap();
+
+        // Here the user moved two of them, one of which the export has in its first place.
+        let new = scanned(&SAMUDRA).await;
+        place(&new, 3, "Karang", 3, 9).await;
+        place(&new, 1, "Karang", 3, 1).await;
+        new.import(&content).await.unwrap();
+        assert_eq!(
+            state(&new).await,
+            ["Karang series 3x1!:100 3x9!:300", "Samudra series 1x2:200"]
+        );
+    }
+
     #[tokio::test]
     async fn invalid_file_changes_nothing() {
         let library = scanned(&["Dune (2021).mkv", "Heat (1995).mkv"]).await;
@@ -597,12 +925,20 @@ mod tests {
             b"{}".to_vec(),
             serde_json::to_vec(&good).unwrap()[..200].to_vec(),
             broken(&|e| e["format"] = json!("other")),
-            broken(&|e| e["version"] = json!(2)),
             // The first film is fine each time. It must not change either.
             broken(&|e| e["films"][1]["title"] = json!(" ")),
             broken(&|e| e["films"][1]["rating"] = json!(11)),
             broken(&|e| e["films"][1]["createdAt"] = json!(time)),
             broken(&|e| e["films"][1]["favoritedAt"] = json!(time)),
+            broken(&|e| e["films"][1]["kind"] = json!("podcast")),
+            broken(&|e| e["films"][1]["files"][0]["season"] = json!(-1)),
+            broken(&|e| e["films"][1]["files"][0]["episode"] = json!(1)),
+            broken(&|e| {
+                let file = &mut e["films"][1]["files"][0];
+                file["season"] = json!(1);
+                file["episode"] = json!(5);
+                file["episodeEnd"] = json!(5);
+            }),
             broken(&|e| {
                 e["films"][1]["files"][0]["progress"] = json!({
                     "positionSec": -1, "durationSec": 60, "completed": false, "lastWatchedAt": "2026-01-01T00:00:00Z",

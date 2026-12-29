@@ -237,7 +237,7 @@ pub async fn place_episodes(
             }
             match find_series(&mut tx, title, None).await? {
                 Some(id) => id,
-                None => add_title(&mut tx, "series", title, None, None).await?,
+                None => add_title(&mut tx, Kind::Series, title, None, None).await?,
             }
         }
     };
@@ -290,7 +290,7 @@ pub async fn make_film(pool: &SqlitePool, media_id: &str) -> AppResult<(String, 
 }
 
 /// Seasons and numbers a user can mean. Leaves room to count on.
-const PLACES: RangeInclusive<i64> = 0..=99_999;
+pub(crate) const PLACES: RangeInclusive<i64> = 0..=99_999;
 
 #[derive(sqlx::FromRow)]
 struct PlacedFile {

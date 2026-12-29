@@ -28,6 +28,7 @@ use crate::{
     filename::{ParsedName, normalize_title, parse_name},
     library::{is_within, path_from_root, text},
     metadata::{move_to_title, queue_if_unknown},
+    movies::Kind,
     settings::settings,
     volume::{Volumes, resolve},
 };
@@ -861,12 +862,12 @@ async fn find_or_add_movie(
     {
         return Ok(id);
     }
-    add_title(conn, "movie", &name.title, name.year, runtime).await
+    add_title(conn, Kind::Movie, &name.title, name.year, runtime).await
 }
 
 pub(crate) async fn add_title(
     conn: &mut SqliteConnection,
-    kind: &str,
+    kind: Kind,
     title: &str,
     year: Option<i32>,
     runtime: Option<i64>,
@@ -936,7 +937,7 @@ async fn find_or_add_series(
         }
         return Ok(id);
     }
-    add_title(conn, "series", &name.title, name.year, None).await
+    add_title(conn, Kind::Series, &name.title, name.year, None).await
 }
 
 /// Moves films that turn out to be episodes into their series: films from before ReelVault knew
