@@ -770,10 +770,7 @@ async fn add_file(
     let episode = episodes.get(&found.rel_path);
     let movie_id = match episode {
         Some(name) => find_or_add_series(conn, folder_id, episodes, name).await?,
-        None => {
-            let runtime = info.and_then(|i| i.duration_sec).map(|sec| (sec + 30) / 60);
-            find_or_add_movie(conn, &film_name(&found.rel_path), runtime).await?
-        }
+        None => film_of_file(conn, &found.rel_path, info.and_then(|i| i.duration_sec)).await?,
     };
     sqlx::query(
         "INSERT INTO media_file (id, movie_id, library_folder_id, rel_path, file_name, file_size, modified_at,
@@ -841,6 +838,16 @@ async fn update_file(
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// The film a file is, by its name.
+pub(crate) async fn film_of_file(
+    conn: &mut SqliteConnection,
+    rel_path: &str,
+    duration_sec: Option<i64>,
+) -> AppResult<String> {
+    let runtime = duration_sec.map(|sec| (sec + 30) / 60);
+    find_or_add_movie(conn, &film_name(rel_path), runtime).await
 }
 
 /// Films merge only when the title and the year match. Without a year every file is its own film.
