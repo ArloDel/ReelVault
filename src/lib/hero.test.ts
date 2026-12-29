@@ -4,6 +4,7 @@ import { pickHero } from "./hero";
 
 const film = (id: string, changes: Partial<MovieCard> = {}): MovieCard => ({
   id,
+  kind: "movie",
   title: id,
   releaseYear: null,
   runtime: null,
@@ -15,6 +16,9 @@ const film = (id: string, changes: Partial<MovieCard> = {}): MovieCard => ({
   completed: false,
   favorite: false,
   inWatchlist: false,
+  episodeCount: 0,
+  watchedCount: 0,
+  nextEpisode: null,
   ...changes,
 });
 const films = Array.from({ length: 10 }, (_, i) => film(`film-${i}`));

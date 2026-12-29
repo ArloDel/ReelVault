@@ -113,6 +113,7 @@ export interface ProblemFile {
 export const listProblemFiles = (folderId: string) => call<ProblemFile[]>("list_problem_files", { folderId });
 
 export type FileStatus = "available" | "offline" | "missing";
+export type Kind = "movie" | "series";
 export type Resolution = "sd" | "hd" | "fhd" | "uhd";
 export type MovieSort =
   | "title_asc"
@@ -144,6 +145,8 @@ export interface MovieQuery {
   recentlyAdded?: boolean;
   /** Films the lookup could not settle: several results fit, or none. */
   needsReview?: boolean;
+  /** Default: films and series. */
+  kind?: Kind;
   /** Default: title_asc. */
   sort?: MovieSort;
   /** Default: every film. */
@@ -151,8 +154,17 @@ export interface MovieQuery {
   offset?: number;
 }
 
+export interface EpisodeNumber {
+  /** 0 holds the specials. */
+  season: number;
+  number: number;
+  /** The last one, when a file holds more than one. */
+  numberEnd: number | null;
+}
+
 export interface MovieCard {
   id: string;
+  kind: Kind;
   title: string;
   releaseYear: number | null;
   /** Minutes. */
@@ -161,12 +173,18 @@ export interface MovieCard {
   posterPath: string | null;
   /** Of the best file: available, else offline, else missing. */
   status: FileStatus;
-  /** Of the file watched last. Null when the film was never played. */
+  /** Of the file watched last. Null when the film was never played. For a series: of the next episode. */
   positionSec: number | null;
   durationSec: number | null;
+  /** For a series: every regular episode is. */
   completed: boolean;
   favorite: boolean;
   inWatchlist: boolean;
+  /** Without specials and extras. 0 for a film. */
+  episodeCount: number;
+  watchedCount: number;
+  /** Null for a film, and for a series with nothing but extras. */
+  nextEpisode: EpisodeNumber | null;
 }
 
 export interface MoviePage {
@@ -202,8 +220,30 @@ export interface MovieFile {
   lastWatchedAt: string | null;
 }
 
+/** One episode with all its files, or one extra. */
+export interface Episode {
+  /** 0 holds the specials. Null for most extras. */
+  season: number | null;
+  /** Null for an extra. */
+  number: number | null;
+  numberEnd: number | null;
+  title: string | null;
+  synopsis: string | null;
+  /** Best file first, as in MovieDetail.files. */
+  fileIds: string[];
+  /** Of the best file. */
+  status: FileStatus;
+  /** Of the file watched last. Null when the episode was never played. */
+  positionSec: number | null;
+  durationSec: number | null;
+  /** One finished file is enough. */
+  completed: boolean;
+  lastWatchedAt: string | null;
+}
+
 export interface MovieDetail {
   id: string;
+  kind: Kind;
   title: string;
   originalTitle: string | null;
   releaseYear: number | null;
@@ -226,6 +266,10 @@ export interface MovieDetail {
   addedAt: string;
   /** Playable files first, then the sharpest. */
   files: MovieFile[];
+  /** Seasons first, then specials, then extras. Empty for a film. */
+  episodes: Episode[];
+  /** The one that Play starts. */
+  nextEpisodeIndex: number | null;
 }
 
 export const getMovies = (query: MovieQuery) => call<MoviePage>("get_movies", { query });

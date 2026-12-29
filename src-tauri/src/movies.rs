@@ -5,6 +5,7 @@ use sqlx::SqlitePool;
 use crate::{
     error::{AppError, AppResult},
     library::text,
+    series::{Episode, episodes, next_up},
     volume::{Volumes, resolve},
 };
 
@@ -31,6 +32,8 @@ pub struct MovieQuery {
     pub recently_added: bool,
     /// Films the lookup could not settle: several results fit, or none.
     pub needs_review: bool,
+    /// Films or series only.
+    pub kind: Option<Kind>,
     pub sort: Sort,
     /// `None` returns every film.
     pub limit: Option<i64>,
@@ -75,6 +78,7 @@ pub enum Sort {
 #[serde(rename_all = "camelCase")]
 pub struct MovieCard {
     pub id: String,
+    pub kind: Kind,
     pub title: String,
     pub release_year: Option<i64>,
     /// Minutes.
@@ -83,12 +87,31 @@ pub struct MovieCard {
     pub poster_path: Option<String>,
     /// Of the best file: `available`, else `offline`, else `missing`.
     pub status: String,
-    /// Of the file watched last. `None` when the film was never played.
+    /// Of the file watched last. `None` when the film was never played. For a series: of the episode
+    /// that is next.
     pub position_sec: Option<i64>,
     pub duration_sec: Option<i64>,
+    /// For a series: every regular episode is.
     pub completed: bool,
     pub favorite: bool,
     pub in_watchlist: bool,
+    /// Without specials and extras. 0 for a film.
+    #[sqlx(skip)]
+    pub episode_count: usize,
+    #[sqlx(skip)]
+    pub watched_count: usize,
+    /// `None` for a film, and for a series with nothing but extras.
+    #[sqlx(skip)]
+    pub next_episode: Option<EpisodeNumber>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodeNumber {
+    pub season: i64,
+    pub number: i64,
+    /// The last one, when a file holds more than one.
+    pub number_end: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -147,13 +170,14 @@ macro_rules! matching_films {
                 AND (NOT ?10 OR m.watchlisted_at IS NOT NULL)
                 AND (NOT ?11 OR p.media_file_id IS NOT NULL)
                 AND (?12 IS NULL OR m.created_at >= ?12)
-                AND (NOT ?14 OR m.match_state IN ('needs_review', 'not_found')) ",
+                AND (NOT ?14 OR m.match_state IN ('needs_review', 'not_found'))
+                AND (?15 IS NULL OR m.kind = ?15) ",
             $rest
         )
     };
 }
 
-/// Fills `?1` to `?14` of `matching_films!`.
+/// Fills `?1` to `?15` of `matching_films!`.
 macro_rules! bind_filters {
     ($sql:expr, $query:expr, $hidden:expr) => {
         $sql.bind(search_words(&$query.text))
@@ -170,6 +194,7 @@ macro_rules! bind_filters {
             .bind($query.recently_added.then(|| days_ago(30)))
             .bind($hidden)
             .bind($query.needs_review)
+            .bind($query.kind)
     };
 }
 
@@ -184,7 +209,7 @@ pub async fn list_hidden(pool: &SqlitePool) -> AppResult<Vec<MovieCard>> {
 
 async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<MoviePage> {
     let page = sqlx::query_as(matching_films!(
-        "SELECT m.id, m.title, m.release_year, m.runtime, m.rating, m.poster_path,
+        "SELECT m.id, m.kind, m.title, m.release_year, m.runtime, m.rating, m.poster_path,
             CASE best.rank WHEN 0 THEN 'available' WHEN 1 THEN 'offline' ELSE 'missing' END AS status,
             p.position_sec,
             coalesce(p.duration_sec, (SELECT duration FROM media_file WHERE id = p.media_file_id)) AS duration_sec,
@@ -192,8 +217,8 @@ async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<
             m.favorited_at IS NOT NULL AS favorite,
             m.watchlisted_at IS NOT NULL AS in_watchlist",
         "ORDER BY
-            CASE ?15 WHEN 'added_asc' THEN m.created_at END,
-            CASE ?15
+            CASE ?16 WHEN 'added_asc' THEN m.created_at END,
+            CASE ?16
                 WHEN 'title_desc' THEN m.title
                 WHEN 'added_desc' THEN m.created_at
                 WHEN 'year_desc' THEN m.release_year
@@ -201,9 +226,9 @@ async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<
                 WHEN 'watched_desc' THEN p.last_watched_at
             END COLLATE NOCASE DESC NULLS LAST,
             m.title COLLATE NOCASE, m.release_year, m.id
-         LIMIT ?16 OFFSET ?17"
+         LIMIT ?17 OFFSET ?18"
     ));
-    let items: Vec<MovieCard> = bind_filters!(page, query, hidden)
+    let mut items: Vec<MovieCard> = bind_filters!(page, query, hidden)
         .bind(query.sort)
         // SQLite reads a negative limit as none.
         .bind(query.limit.unwrap_or(-1))
@@ -217,7 +242,40 @@ async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<
         let count = sqlx::query_scalar(matching_films!("SELECT count(*)", ""));
         bind_filters!(count, query, hidden).fetch_one(pool).await?
     };
+    if items.iter().any(|card| card.kind == Kind::Series) {
+        let mut series = episodes(pool, None).await?;
+        for card in &mut items {
+            if let Some(episodes) = series.remove(&card.id) {
+                card.show_episodes(&episodes);
+            }
+        }
+    }
     Ok(MoviePage { items, total })
+}
+
+impl MovieCard {
+    fn show_episodes(&mut self, episodes: &[Episode]) {
+        let regular: Vec<_> = episodes.iter().filter(|e| e.is_regular()).collect();
+        self.episode_count = regular.len();
+        self.watched_count = regular.iter().filter(|e| e.completed).count();
+        self.completed = if regular.is_empty() {
+            episodes.iter().all(|e| e.completed)
+        } else {
+            self.watched_count == self.episode_count
+        };
+        if let Some(next) = next_up(episodes).map(|index| &episodes[index]) {
+            self.position_sec = next.position_sec;
+            self.duration_sec = next.duration_sec;
+            self.next_episode =
+                next.season
+                    .zip(next.number)
+                    .map(|(season, number)| EpisodeNumber {
+                        season,
+                        number,
+                        number_end: next.number_end,
+                    });
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
@@ -257,6 +315,7 @@ pub struct Genre {
 #[serde(rename_all = "camelCase")]
 pub struct MovieDetail {
     pub id: String,
+    pub kind: Kind,
     pub title: String,
     pub original_title: Option<String>,
     pub release_year: Option<i64>,
@@ -284,6 +343,12 @@ pub struct MovieDetail {
     /// Playable files first, then the sharpest. Files of removed folders are left out.
     #[sqlx(skip)]
     pub files: Vec<MovieFile>,
+    /// Empty for a film.
+    #[sqlx(skip)]
+    pub episodes: Vec<Episode>,
+    /// The one that Play starts.
+    #[sqlx(skip)]
+    pub next_episode_index: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
@@ -317,7 +382,7 @@ pub async fn get_detail(
 ) -> AppResult<MovieDetail> {
     // A person is stored as a name, or as an object with a name.
     let mut film: MovieDetail = sqlx::query_as(
-        "SELECT m.id, m.title, m.original_title, m.release_year, m.synopsis, m.runtime, m.rating,
+        "SELECT m.id, m.kind, m.title, m.original_title, m.release_year, m.synopsis, m.runtime, m.rating,
             (SELECT json_group_array(json_object('id', g.id, 'name', g.name) ORDER BY g.name)
              FROM movie_genre mg JOIN genre g ON g.id = mg.genre_id WHERE mg.movie_id = m.id) AS genres,
             (SELECT json_group_array(CASE j.type WHEN 'object' THEN j.value ->> 'name' ELSE j.value END ORDER BY j.key)
@@ -359,6 +424,11 @@ pub async fn get_detail(
         file.path = text(&folder.join(&file.path))?.to_owned();
         film.files.push(file);
     }
+    film.episodes = episodes(pool, Some(movie_id))
+        .await?
+        .remove(movie_id)
+        .unwrap_or_default();
+    film.next_episode_index = next_up(&film.episodes);
     Ok(film)
 }
 
@@ -631,6 +701,142 @@ mod tests {
         assert_eq!(page(Some(2), 0).await, ("AB".into(), 3));
         assert_eq!(page(Some(2), 2).await, ("C".into(), 3));
         assert_eq!(page(Some(2), 9).await, (String::new(), 3));
+    }
+
+    /// Films `Dune`, and series `Naruto` with episodes 1x1 to 1x3, special 0x1 and a song.
+    async fn film_and_series() -> SqlitePool {
+        let pool = films(&["Dune", "Naruto"]).await;
+        for id in ["n2", "n3", "special", "song"] {
+            file(&pool, id, "Naruto", "f", "available").await;
+        }
+        run(
+            &pool,
+            "UPDATE movie SET kind = 'series' WHERE id = 'Naruto';
+             UPDATE media_file SET season = 1, episode = 1 WHERE id = 'Naruto';
+             UPDATE media_file SET season = 1, episode = 2 WHERE id = 'n2';
+             UPDATE media_file SET season = 1, episode = 3, episode_end = 4 WHERE id = 'n3';
+             UPDATE media_file SET season = 0, episode = 1 WHERE id = 'special';
+             INSERT INTO watch_progress (media_file_id, position_sec, completed, last_watched_at)
+             VALUES ('Naruto', 5900, 1, '2026-01-01'), ('special', 5900, 1, '2026-01-02')",
+        )
+        .await;
+        pool
+    }
+
+    async fn card(pool: &SqlitePool, id: &str) -> MovieCard {
+        let page = get_movies(pool, &MovieQuery::default()).await.unwrap();
+        page.items.into_iter().find(|card| card.id == id).unwrap()
+    }
+
+    #[tokio::test]
+    async fn kind_filter() {
+        let pool = film_and_series().await;
+        for (kind, expected) in [
+            (None, vec!["Dune", "Naruto"]),
+            (Some(Kind::Movie), vec!["Dune"]),
+            (Some(Kind::Series), vec!["Naruto"]),
+        ] {
+            let query = |limit| MovieQuery {
+                kind,
+                limit,
+                ..MovieQuery::default()
+            };
+            assert_eq!(list(&pool, query(None)).await, expected);
+            let page = get_movies(&pool, &query(Some(1))).await.unwrap();
+            assert_eq!(page.total, expected.len() as i64);
+        }
+    }
+
+    #[tokio::test]
+    async fn card_counts_regular_episodes_only() {
+        let pool = film_and_series().await;
+        let naruto = card(&pool, "Naruto").await;
+        assert_eq!(
+            (
+                naruto.kind,
+                naruto.episode_count,
+                naruto.watched_count,
+                naruto.completed
+            ),
+            (Kind::Series, 3, 1, false)
+        );
+        let dune = card(&pool, "Dune").await;
+        assert_eq!(
+            (
+                dune.kind,
+                dune.episode_count,
+                dune.watched_count,
+                dune.next_episode
+            ),
+            (Kind::Movie, 0, 0, None)
+        );
+        run(
+            &pool,
+            "INSERT INTO watch_progress (media_file_id, position_sec, completed, last_watched_at)
+             VALUES ('n2', 5900, 1, '2026-01-03'), ('n3', 5900, 1, '2026-01-04')",
+        )
+        .await;
+        let naruto = card(&pool, "Naruto").await;
+        assert_eq!((naruto.watched_count, naruto.completed), (3, true));
+    }
+
+    #[tokio::test]
+    async fn card_shows_the_next_episode() {
+        let pool = film_and_series().await;
+        let naruto = card(&pool, "Naruto").await;
+        // Not the progress of the special, which was watched last.
+        assert_eq!(
+            (naruto.position_sec, naruto.duration_sec),
+            (None, Some(6000))
+        );
+        assert_eq!(
+            naruto.next_episode,
+            Some(EpisodeNumber {
+                season: 1,
+                number: 2,
+                number_end: None
+            })
+        );
+        run(
+            &pool,
+            "INSERT INTO watch_progress (media_file_id, position_sec, duration_sec, last_watched_at)
+             VALUES ('n3', 60, 5000, '2026-01-03')",
+        )
+        .await;
+        let naruto = card(&pool, "Naruto").await;
+        assert_eq!(
+            (naruto.position_sec, naruto.duration_sec),
+            (Some(60), Some(5000))
+        );
+        assert_eq!(
+            naruto.next_episode,
+            Some(EpisodeNumber {
+                season: 1,
+                number: 3,
+                number_end: Some(4)
+            })
+        );
+        run(
+            &pool,
+            "UPDATE movie SET hidden_at = '2026' WHERE id = 'Naruto'",
+        )
+        .await;
+        assert_eq!(list_hidden(&pool).await.unwrap(), [naruto]);
+    }
+
+    #[tokio::test]
+    async fn detail_of_a_series_has_its_episodes() {
+        let pool = film_and_series().await;
+        let volumes = FakeVolumes(vec![]);
+        let naruto = get_detail(&pool, &volumes, "Naruto").await.unwrap();
+        assert_eq!((naruto.kind, naruto.files.len()), (Kind::Series, 5));
+        assert_eq!(naruto.episodes.len(), 5);
+        assert_eq!(naruto.next_episode_index, Some(1));
+        let dune = get_detail(&pool, &volumes, "Dune").await.unwrap();
+        assert_eq!(
+            (dune.kind, dune.episodes, dune.next_episode_index),
+            (Kind::Movie, vec![], None)
+        );
     }
 
     #[tokio::test]
