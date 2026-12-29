@@ -64,7 +64,7 @@ export function SeriesDetail({ series }: { series: MovieDetail }) {
             </p>
           </div>
           <Tabs.Panel value={String(open.season)} tabIndex={-1} className="mt-2 outline-none">
-            <EpisodeList series={series} season={open} queue={queue} />
+            <EpisodeList key={open.season} series={series} season={open} queue={queue} />
           </Tabs.Panel>
         </Tabs.Root>
       )}

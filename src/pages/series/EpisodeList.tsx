@@ -1,9 +1,9 @@
-import { useRef, useState } from "react";
+import { memo, useDeferredValue, useRef, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { Check, CheckCheck, Ellipsis, Info, ListChecks, Play, Undo2 } from "lucide-react";
 import { Modal } from "@/components/common/Modal";
 import { menuItemClass } from "@/components/movie-card/MovieMenu";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { useMovieAction } from "@/hooks/useMovies";
 import { setWatched, type Episode, type MovieDetail } from "@/lib/api";
 import { episodeCode, episodeName, episodeNumber, seasonName, upTo, type Season } from "@/lib/episodes";
@@ -13,10 +13,14 @@ import { fileToPlay, useOpenPlayer } from "@/lib/playQueue";
 import { cn } from "@/lib/utils";
 import { FileFacts } from "@/pages/movie-detail/FileList";
 
-/** The episodes of one season. A click on a row plays it. */
+const FIRST_ROWS = 50;
+
+/** The episodes of one season. A click on a row plays it. Give it the season as its key. */
 export function EpisodeList({ series, season, queue }: { series: MovieDetail; season: Season; queue: string[] }) {
   const openPlayer = useOpenPlayer();
   const action = useMovieAction();
+  // The first screen comes at once, the rest of a long season right after it.
+  const episodes = useDeferredValue(season.episodes, season.episodes.slice(0, FIRST_ROWS));
   // One menu for every row: a thousand of them would make a long season slow.
   const [menu] = useState(() => Menu.createHandle<Episode>());
   const opener = useRef<HTMLElement>(null);
@@ -24,7 +28,6 @@ export function EpisodeList({ series, season, queue }: { series: MovieDetail; se
   const [details, setDetails] = useState<Episode | null>(null);
 
   const filesOf = (episode: Episode) => series.files.filter((file) => episode.fileIds.includes(file.id));
-  const fullName = (episode: Episode) => `${episodeCode(episode)} ${episodeName(episode, series.files)}`.trim();
   const mark = (episodes: Episode[], watched: boolean) =>
     action.mutate(() => setWatched(episodes.flatMap((episode) => episode.fileIds), watched));
   const seasonDone = season.episodes.every((episode) => episode.completed);
@@ -36,49 +39,24 @@ export function EpisodeList({ series, season, queue }: { series: MovieDetail; se
           {errorText(action.error)}
         </p>
       )}
-      <ul>
-        {season.episodes.map((episode) => {
-          const available = episode.status === "available";
-          return (
-            <li
-              key={episode.fileIds[0]}
-              // Rows outside the window are not drawn, so a long season stays quick.
-              className="relative flex h-12 items-center gap-3 rounded-lg px-2 text-sm [contain-intrinsic-size:auto_3rem] [content-visibility:auto] hover:bg-muted/60"
-            >
-              <Button
-                variant="ghost"
-                size="icon"
-                // Covers the row. The ring goes inside, because the row cuts off what sticks out.
-                className="after:absolute after:inset-0 after:rounded-lg focus-visible:border-transparent focus-visible:ring-0 focus-visible:after:ring-3 focus-visible:after:ring-ring focus-visible:after:ring-inset active:not-aria-[haspopup]:translate-y-0"
-                aria-label={t("movie.playTitle", { title: fullName(episode) })}
-                disabled={!available}
-                onClick={() => openPlayer({ movieId: series.id, mediaId: fileToPlay(filesOf(episode))?.id, queue })}
-              >
-                <Play className="fill-current" aria-hidden />
-              </Button>
-              {episode.number !== null && (
-                <span className="w-10 shrink-0 text-right text-muted-foreground tabular-nums">{episodeNumber(episode)}</span>
-              )}
-              <span className={cn("min-w-0 flex-1 truncate font-medium", !available && "text-muted-foreground")}>
-                {episodeName(episode, series.files)}
-              </span>
-              <span className="shrink-0 text-muted-foreground tabular-nums">
-                {episode.durationSec ? formatClock(episode.durationSec) : ""}
-              </span>
-              <span className="flex w-24 shrink-0 items-center text-muted-foreground">
-                <State episode={episode} />
-              </span>
-              <Menu.Trigger
-                handle={menu}
-                payload={episode}
-                aria-label={t("episode.menu", { name: fullName(episode) })}
-                render={<Button variant="ghost" size="icon" className="relative" />}
-              >
-                <Ellipsis aria-hidden />
-              </Menu.Trigger>
-            </li>
-          );
-        })}
+      <ul
+        // One handler for every row, so a row is only drawn again when its episode changes.
+        onClick={(event) => {
+          const button = (event.target as HTMLElement).closest<HTMLElement>("[data-episode]");
+          if (!button) return;
+          const file = fileToPlay(filesOf(episodes[Number(button.dataset.episode)]));
+          openPlayer({ movieId: series.id, mediaId: file?.id, queue });
+        }}
+      >
+        {episodes.map((episode, index) => (
+          <Row
+            key={episode.fileIds[0]}
+            index={index}
+            episode={episode}
+            name={episodeName(episode, series.files)}
+            menu={menu}
+          />
+        ))}
       </ul>
 
       <Menu.Root
@@ -128,7 +106,7 @@ export function EpisodeList({ series, season, queue }: { series: MovieDetail; se
       </Menu.Root>
 
       {details && (
-        <Modal title={fullName(details)} onClose={() => setDetails(null)} className="max-w-2xl">
+        <Modal title={fullName(details, episodeName(details, series.files))} onClose={() => setDetails(null)} className="max-w-2xl">
           <div className="mt-4 space-y-6">
             {filesOf(details).map((file) => (
               <FileFacts key={file.id} file={file} />
@@ -142,6 +120,63 @@ export function EpisodeList({ series, season, queue }: { series: MovieDetail; se
     </>
   );
 }
+
+const fullName = (episode: Episode, name: string) => `${episodeCode(episode)} ${name}`.trim();
+
+const iconButton = buttonVariants({ variant: "ghost", size: "icon" });
+// Covers the row. The ring goes inside, because the row cuts off what sticks out.
+const playButton = cn(
+  iconButton,
+  "after:absolute after:inset-0 after:rounded-lg focus-visible:border-transparent focus-visible:ring-0 focus-visible:after:ring-3 focus-visible:after:ring-ring focus-visible:after:ring-inset active:not-aria-[haspopup]:translate-y-0",
+);
+
+/** Plain buttons, because a season can have a thousand rows. */
+const Row = memo(function Row({
+  index,
+  episode,
+  name,
+  menu,
+}: {
+  index: number;
+  episode: Episode;
+  name: string;
+  menu: Menu.Handle<Episode>;
+}) {
+  const available = episode.status === "available";
+  const title = fullName(episode, name);
+  return (
+    // Rows outside the window are not painted either.
+    <li className="relative flex h-12 items-center gap-3 rounded-lg px-2 text-sm [contain-intrinsic-size:auto_3rem] [content-visibility:auto] hover:bg-muted/60">
+      <button
+        type="button"
+        data-episode={index}
+        className={playButton}
+        aria-label={t("movie.playTitle", { title })}
+        disabled={!available}
+      >
+        <Play className="fill-current" aria-hidden />
+      </button>
+      {episode.number !== null && (
+        <span className="w-10 shrink-0 text-right text-muted-foreground tabular-nums">{episodeNumber(episode)}</span>
+      )}
+      <span className={cn("min-w-0 flex-1 truncate font-medium", !available && "text-muted-foreground")}>{name}</span>
+      <span className="shrink-0 text-muted-foreground tabular-nums">
+        {episode.durationSec ? formatClock(episode.durationSec) : ""}
+      </span>
+      <span className="flex w-24 shrink-0 items-center text-muted-foreground">
+        <State episode={episode} />
+      </span>
+      <Menu.Trigger
+        handle={menu}
+        payload={episode}
+        aria-label={t("episode.menu", { name: title })}
+        className={cn(iconButton, "relative")}
+      >
+        <Ellipsis aria-hidden />
+      </Menu.Trigger>
+    </li>
+  );
+});
 
 function State({ episode }: { episode: Episode }) {
   if (episode.status !== "available") return t(`movie.short.${episode.status}`);
