@@ -163,12 +163,14 @@ impl Metadata {
         }
     }
 
-    /// Films to choose from. The user may have changed title and year first.
-    pub async fn search(&self, title: &str, year: Option<i32>) -> AppResult<Vec<Candidate>> {
-        self.provider()
-            .await?
-            .search(Kind::Movie, title, year)
-            .await
+    /// Films or series to choose from. The user may have changed title and year first.
+    pub async fn search(
+        &self,
+        kind: Kind,
+        title: &str,
+        year: Option<i32>,
+    ) -> AppResult<Vec<Candidate>> {
+        self.provider().await?.search(kind, title, year).await
     }
 
     /// Takes the film the user picked.
@@ -887,7 +889,7 @@ pub mod commands {
     use tauri::{AppHandle, Emitter, Manager, State};
 
     use super::{ArtworkKind, Event, Field, Metadata, MoviePatch};
-    use crate::{error::AppResult, tmdb::Candidate, volume::local_file};
+    use crate::{error::AppResult, movies::Kind, tmdb::Candidate, volume::local_file};
 
     #[derive(Clone, Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -948,10 +950,11 @@ pub mod commands {
     #[tauri::command]
     pub async fn search_candidates(
         metadata: State<'_, Metadata>,
+        kind: Kind,
         title: String,
         year: Option<i32>,
     ) -> AppResult<Vec<Candidate>> {
-        metadata.search(&title, year).await
+        metadata.search(kind, &title, year).await
     }
 
     #[tauri::command]
@@ -1203,7 +1206,10 @@ mod tests {
         assert!(lib.run_queue().await.is_empty());
         for error in [
             lib.metadata.look_up("1").await.unwrap_err(),
-            lib.metadata.search("Dune", None).await.unwrap_err(),
+            lib.metadata
+                .search(Kind::Movie, "Dune", None)
+                .await
+                .unwrap_err(),
             lib.metadata.apply("1", "438631").await.unwrap_err(),
             lib.metadata.queue_all().await.unwrap_err(),
         ] {

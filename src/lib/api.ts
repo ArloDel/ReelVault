@@ -400,8 +400,8 @@ export type LockedField = keyof MoviePatch | ArtworkKind;
 
 /** Looks one film up right away, or puts the whole library in the queue. */
 export const refreshMetadata = (movieId?: string) => call<void>("refresh_metadata", { movieId: movieId ?? null });
-export const searchCandidates = (title: string, year: number | null) =>
-  call<Candidate[]>("search_candidates", { title, year });
+export const searchCandidates = (kind: Kind, title: string, year: number | null) =>
+  call<Candidate[]>("search_candidates", { kind, title, year });
 /** Other films that turn out to be the same one are merged into this film. */
 export const applyCandidate = (movieId: string, candidateId: string) =>
   call<void>("apply_candidate", { movieId, candidateId });
