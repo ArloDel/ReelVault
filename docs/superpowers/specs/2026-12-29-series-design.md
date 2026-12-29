@@ -105,7 +105,7 @@ Menu `...` di tiap episode: tandai ditonton atau belum, ubah nomor, detail file,
 
 Pengenalan nama file tidak akan selalu benar. Jadi ini wajib ada, bukan tambahan:
 
-- **Ubah nomor:** pilih satu atau beberapa episode, lalu isi "mulai dari musim X episode Y". Urutan sisanya mengikuti.
+- **Ubah nomor:** pilih cakupan (episode ini, ini dan sesudahnya, atau satu musim), lalu isi "mulai dari musim X episode Y". Urutan sisanya mengikuti.
 - **Pindah ke series:** dari kartu film atau dari episode, pilih series yang ada atau buat baru.
 - **Jadikan film:** mengeluarkan file dari series.
 - **Tandai ditonton:** satu episode, satu musim, atau sampai episode ini.
