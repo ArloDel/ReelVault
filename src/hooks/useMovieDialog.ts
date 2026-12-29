@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
-/** edit: change the details by hand. match: pick the film on TMDB. */
-type Dialog = { kind: "edit" | "match"; movieId: string } | null;
+/** edit: change the details by hand. match: pick the film on TMDB. number: change the number of the file's episode. */
+type Dialog = { kind: "edit" | "match" | "number"; movieId: string; mediaId?: string } | null;
 
 let current: Dialog = null;
 const listeners = new Set<() => void>();

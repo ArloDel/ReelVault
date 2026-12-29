@@ -1,9 +1,10 @@
 import { memo, useDeferredValue, useRef, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { Check, CheckCheck, Ellipsis, Info, ListChecks, Play, Undo2 } from "lucide-react";
+import { Check, CheckCheck, Ellipsis, Info, ListChecks, ListOrdered, Play, Undo2 } from "lucide-react";
 import { Modal } from "@/components/common/Modal";
 import { menuItemClass } from "@/components/movie-card/MovieMenu";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { setMovieDialog } from "@/hooks/useMovieDialog";
 import { useMovieAction } from "@/hooks/useMovies";
 import { setWatched, type Episode, type MovieDetail } from "@/lib/api";
 import { episodeCode, episodeName, episodeNumber, seasonName, upTo, type Season } from "@/lib/episodes";
@@ -24,7 +25,7 @@ export function EpisodeList({ series, season, queue }: { series: MovieDetail; se
   // One menu for every row: a thousand of them would make a long season slow.
   const [menu] = useState(() => Menu.createHandle<Episode>());
   const opener = useRef<HTMLElement>(null);
-  const wanted = useRef<Episode>(null);
+  const dialog = useRef<() => void>(null);
   const [details, setDetails] = useState<Episode | null>(null);
 
   const filesOf = (episode: Episode) => series.files.filter((file) => episode.fileIds.includes(file.id));
@@ -66,10 +67,10 @@ export function EpisodeList({ series, season, queue }: { series: MovieDetail; se
         }}
         // Only once the menu is gone, and with focus on its button, so the dialog can give it back.
         onOpenChangeComplete={(open) => {
-          if (open || !wanted.current) return;
+          if (open || !dialog.current) return;
           opener.current?.focus();
-          setDetails(wanted.current);
-          wanted.current = null;
+          dialog.current();
+          dialog.current = null;
         }}
       >
         {({ payload: episode }) => (
@@ -93,7 +94,17 @@ export function EpisodeList({ series, season, queue }: { series: MovieDetail; se
                       {t(seasonDone ? "episode.unmarkSeason" : "episode.markSeason", { season: seasonName(season.season) })}
                     </Menu.Item>
                     <Menu.Separator className="-mx-1 my-1 h-px bg-border" />
-                    <Menu.Item className={menuItemClass} onClick={() => (wanted.current = episode)}>
+                    <Menu.Item
+                      className={menuItemClass}
+                      onClick={() =>
+                        (dialog.current = () =>
+                          setMovieDialog({ kind: "number", movieId: series.id, mediaId: episode.fileIds[0] }))
+                      }
+                    >
+                      <ListOrdered aria-hidden />
+                      {t("place.number")}
+                    </Menu.Item>
+                    <Menu.Item className={menuItemClass} onClick={() => (dialog.current = () => setDetails(episode))}>
                       <Info aria-hidden />
                       {t("episode.file")}
                     </Menu.Item>
