@@ -22,6 +22,15 @@ pub async fn backup_if_due(
         return Ok(None);
     }
 
+    let path = write(pool, dir, &now.format(NAME_FORMAT).to_string()).await?;
+    for (_, old) in list(dir)?.into_iter().skip(KEEP) {
+        std::fs::remove_file(old)?;
+    }
+    Ok(Some(path))
+}
+
+async fn write(pool: &SqlitePool, dir: &Path, name: &str) -> AppResult<PathBuf> {
+    std::fs::create_dir_all(dir)?;
     // Write under another name first, so a half-written file never counts as a backup.
     let tmp = dir.join("backup.tmp");
     if tmp.exists() {
@@ -31,13 +40,21 @@ pub async fn backup_if_due(
         .bind(tmp.to_string_lossy())
         .execute(pool)
         .await?;
-    let path = dir.join(now.format(NAME_FORMAT).to_string());
+    let path = dir.join(name);
     std::fs::rename(&tmp, &path)?;
+    Ok(path)
+}
 
-    for (_, old) in list(dir)?.into_iter().skip(KEEP) {
-        std::fs::remove_file(old)?;
+/// Opens a database of this or an older app version. An older one is copied before it changes,
+/// because the older app cannot read it afterwards. Without that copy nothing changes.
+async fn open_and_upgrade(db: &Path, backups: &Path) -> AppResult<SqlitePool> {
+    let pool = db::connect(db).await?;
+    if let Some(version) = db::pending_migration(&pool).await? {
+        // Not named like the daily ones, so it is never thrown away for a newer one.
+        write(&pool, backups, &format!("before-migration-{version}.db")).await?;
     }
-    Ok(Some(path))
+    db::migrate(&pool).await?;
+    Ok(pool)
 }
 
 /// How the database came up at launch.
@@ -56,7 +73,7 @@ pub enum Startup {
 pub async fn open_or_recover(db: &Path, backups: &Path) -> AppResult<(SqlitePool, Startup)> {
     let exists = db.exists();
     if exists && !is_damaged(db).await? {
-        return Ok((db::open(db).await?, Startup::Normal));
+        return Ok((open_and_upgrade(db, backups).await?, Startup::Normal));
     }
     let candidates = if backups.exists() {
         list(backups)?
@@ -290,6 +307,64 @@ mod tests {
         assert_eq!(startup, Startup::Normal);
         assert_eq!(titles(&pool).await, ["New", "Old", "Oldest"]);
         assert!(quarantined(dir.path()).is_empty());
+    }
+
+    async fn newest_migration(db: &Path) -> i64 {
+        let pool = db::connect(db).await.unwrap();
+        let version = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        version
+    }
+
+    #[tokio::test]
+    async fn migration_is_preceded_by_a_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, backups) = (dir.path().join("reelvault.db"), dir.path().join("backups"));
+        let (pool, newest) = db::open_outdated(&path).await;
+        add_movie(&pool, "Dune").await;
+        pool.close().await;
+
+        let (pool, startup) = open_or_recover(&path, &backups).await.unwrap();
+        assert_eq!(startup, Startup::Normal);
+        assert_eq!(titles(&pool).await, ["Dune"]);
+        pool.close().await;
+        assert_eq!(newest_migration(&path).await, newest);
+
+        let backup = backups.join(format!("before-migration-{newest}.db"));
+        assert!(newest_migration(&backup).await < newest);
+        assert_eq!(titles(&db::connect(&backup).await.unwrap()).await, ["Dune"]);
+
+        // The daily ones do not push it out.
+        let pool = db::open(&path).await.unwrap();
+        for n in 0..5 {
+            backup_if_due(&pool, &backups, day(n)).await.unwrap();
+        }
+        assert!(backup.exists());
+    }
+
+    #[tokio::test]
+    async fn failed_backup_stops_the_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, backups) = (dir.path().join("reelvault.db"), dir.path().join("backups"));
+        let (pool, newest) = db::open_outdated(&path).await;
+        pool.close().await;
+        std::fs::write(&backups, "a file, not a folder").unwrap();
+        assert!(open_or_recover(&path, &backups).await.is_err());
+        assert!(newest_migration(&path).await < newest);
+    }
+
+    #[tokio::test]
+    async fn new_and_current_databases_need_no_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, backups) = (dir.path().join("reelvault.db"), dir.path().join("backups"));
+        for _ in 0..2 {
+            let (pool, _) = open_or_recover(&path, &backups).await.unwrap();
+            pool.close().await;
+            assert!(!backups.exists());
+        }
     }
 
     #[tokio::test]

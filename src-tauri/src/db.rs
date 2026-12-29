@@ -2,13 +2,28 @@ use std::path::Path;
 
 use sqlx::{
     Sqlite, SqlitePool, Transaction,
+    migrate::Migrator,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
 use crate::error::AppResult;
 
+static MIGRATIONS: Migrator = sqlx::migrate!();
+
 /// Opens the database, creates it when absent, and applies pending migrations.
 pub async fn open(path: &Path) -> AppResult<SqlitePool> {
+    let pool = connect(path).await?;
+    migrate(&pool).await?;
+    Ok(pool)
+}
+
+/// Applies pending migrations.
+pub async fn migrate(pool: &SqlitePool) -> AppResult<()> {
+    Ok(MIGRATIONS.run(pool).await?)
+}
+
+/// Opens the database, or creates an empty one, and leaves its tables as they are.
+pub async fn connect(path: &Path) -> AppResult<SqlitePool> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -17,9 +32,25 @@ pub async fn open(path: &Path) -> AppResult<SqlitePool> {
         .filename(path)
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal);
-    let pool = SqlitePoolOptions::new().connect_with(options).await?;
-    sqlx::migrate!().run(&pool).await?;
-    Ok(pool)
+    Ok(SqlitePoolOptions::new().connect_with(options).await?)
+}
+
+/// The newest migration, when this database does not have it yet.
+pub async fn pending_migration(pool: &SqlitePool) -> AppResult<Option<i64>> {
+    let started: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = '_sqlx_migrations')",
+    )
+    .fetch_one(pool)
+    .await?;
+    let applied: Option<i64> = if started {
+        sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
+            .fetch_one(pool)
+            .await?
+    } else {
+        None
+    };
+    let newest = MIGRATIONS.iter().map(|migration| migration.version).max();
+    Ok(newest.filter(|version| applied.is_none_or(|applied| applied < *version)))
 }
 
 /// Starts a transaction that may read before it writes. A plain one fails when another writer
@@ -36,8 +67,21 @@ pub async fn test_pool() -> SqlitePool {
         .connect("sqlite::memory:")
         .await
         .unwrap();
-    sqlx::migrate!().run(&pool).await.unwrap();
+    MIGRATIONS.run(&pool).await.unwrap();
     pool
+}
+
+/// A database as the app version before the newest migration left it. Returns that migration too.
+#[cfg(test)]
+pub async fn open_outdated(path: &Path) -> (SqlitePool, i64) {
+    let mut migrations: Vec<_> = MIGRATIONS.iter().cloned().collect();
+    let newest = migrations.pop().unwrap().version;
+    let pool = connect(path).await.unwrap();
+    Migrator::with_migrations(migrations)
+        .run(&pool)
+        .await
+        .unwrap();
+    (pool, newest)
 }
 
 #[cfg(test)]
