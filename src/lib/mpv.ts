@@ -25,6 +25,14 @@ export function parseTracks(trackList: unknown): Tracks {
   return { audio: ofType("audio"), subtitles: ofType("sub") };
 }
 
+/** The track of another file that is most like the picked one. */
+export function sameTrack(tracks: Track[], picked: Track): Track | undefined {
+  const sameLanguage = tracks.filter((track) => track.lang === picked.lang);
+  const same = sameLanguage.filter((track) => track.title === picked.title);
+  const alike = same.length > 0 || !picked.lang ? same : sameLanguage;
+  return alike.find((track) => track.id === picked.id) ?? alike[0];
+}
+
 export interface PlayerState {
   /** Whole seconds. Null until the film is open. */
   position: number | null;
@@ -107,13 +115,34 @@ const OBSERVED: MpvObservableProperty[] = [
 ];
 
 let state = initial;
+
+/** What the user picked since the player opened. The next file gets the same. Null means no subtitles. */
+let picked: { audio?: Track; subtitles?: Track | null } = {};
+/** What MPV does with subtitles when the user picked none. */
+let subtitleSetting = "auto";
+/** A file just opened, and its tracks are not looked at yet. */
+let fresh = false;
+
+/** MPV only keeps a choice when the next file has the very same tracks, so this looks for it. */
+function pickAgain() {
+  const { audio, subtitles } = state.tracks;
+  if (!fresh || audio.length + subtitles.length === 0) return;
+  fresh = false;
+  const sound = picked.audio && sameTrack(audio, picked.audio);
+  if (sound && !sound.selected) quietly(set("aid", sound.id));
+  const text = picked.subtitles && sameTrack(subtitles, picked.subtitles);
+  if (text && !text.selected) quietly(set("sid", text.id));
+}
+
 const listeners = new Set<() => void>();
 
 function dispatch(event: PlayerEvent) {
+  if (event.event === "file-loaded") fresh = true;
   const next = playerReducer(state, event);
   if (next === state) return;
   if (next.volume !== state.volume) localStorage.setItem("volume", String(next.volume));
   state = next;
+  if (state.loaded) pickAgain();
   for (const listener of listeners) listener();
 }
 
@@ -179,6 +208,9 @@ export const isOpen = () => open;
 export function start(): Promise<void> {
   return enqueue(async () => {
     await (listening ??= listenEvents(dispatch as Parameters<typeof listenEvents>[0]));
+    const options = settingOptions(await getSettings());
+    subtitleSetting = String(options.sid ?? "auto");
+    picked = {};
     await init({
       initialOptions: {
         vo: "gpu-next",
@@ -188,7 +220,7 @@ export function start(): Promise<void> {
         "sub-auto": "exact",
         "volume-max": 100,
         volume: Number(localStorage.getItem("volume") ?? 100),
-        ...settingOptions(await getSettings()),
+        ...options,
       },
       observedProperties: OBSERVED,
     });
@@ -210,6 +242,7 @@ export function load(path: string, startSec: number): Promise<void> {
     await set("video-aspect-override", "no");
     await set("panscan", 0);
     await set("pause", false);
+    await set("sid", picked.subtitles === null ? "no" : subtitleSetting);
     await command("loadfile", [path, "replace", "-1", `start=${startSec}`]);
   });
 }
@@ -251,10 +284,20 @@ export function setVolume(volume: number) {
 
 export const toggleMute = () => quietly(command("cycle", ["mute"]));
 export const setSpeed = (speed: number) => quietly(set("speed", speed));
-export const selectAudio = (id: number) => quietly(set("aid", id));
+export function selectAudio(id: number) {
+  picked.audio = state.tracks.audio.find((track) => track.id === id);
+  quietly(set("aid", id));
+}
 /** Null turns subtitles off. */
-export const selectSubtitle = (id: number | null) => quietly(set("sid", id ?? "no"));
-export const addSubtitle = (path: string) => command("sub-add", [path, "select"]);
+export function selectSubtitle(id: number | null) {
+  picked.subtitles = id === null ? null : state.tracks.subtitles.find((track) => track.id === id);
+  quietly(set("sid", id ?? "no"));
+}
+/** The next file does not have this one, so there the settings decide. */
+export function addSubtitle(path: string) {
+  picked.subtitles = undefined;
+  return command("sub-add", [path, "select"]);
+}
 
 /** Lifts subtitles above the controls while those are on screen. */
 export const raiseSubtitles = (raised: boolean) => quietly(set("sub-pos", raised ? 84 : 100));

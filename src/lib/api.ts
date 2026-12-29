@@ -287,6 +287,7 @@ export const listHiddenMovies = () => call<MovieCard[]>("list_hidden_movies");
 export interface PlaybackInfo {
   mediaFileId: string;
   movieId: string;
+  kind: Kind;
   title: string;
   path: string;
   startSec: number;
@@ -340,6 +341,8 @@ export interface Settings {
   /** What Play does with a film that was started. */
   resume: "always" | "ask" | "never";
   hardwareDecoding: boolean;
+  /** Go on with the next episode when one ends. */
+  autoNext: boolean;
 }
 
 export const getSettings = () => call<Settings>("get_settings");

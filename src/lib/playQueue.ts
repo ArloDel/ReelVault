@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router";
-import type { MovieFile, Settings } from "./api";
+import type { MovieFile, PlaybackInfo, Settings } from "./api";
 
 export interface PlayRequest {
   movieId: string;
@@ -29,6 +29,23 @@ export function startOf(saved: number, resume: boolean | undefined, setting: Set
 export function neighbors(queue: string[], id: string): { prev?: string; next?: string } {
   const index = queue.indexOf(id);
   return index < 0 ? {} : { prev: queue[index - 1], next: queue[index + 1] };
+}
+
+/**
+ * What the previous or next button opens. A series stays with its episodes, a film follows the list.
+ * `info` is what plays now, or null while nobody knows yet.
+ */
+export function step(request: PlayRequest, info: PlaybackInfo | null, to: "previous" | "next"): PlayRequest | undefined {
+  const { queue, movieId } = request;
+  if (info?.kind === "series") {
+    const mediaId = info[to];
+    return mediaId === null ? undefined : { movieId, mediaId, queue };
+  }
+  // A single file may be an episode.
+  if (!info && request.mediaId) return undefined;
+  const { prev, next } = neighbors(queue, movieId);
+  const title = to === "next" ? next : prev;
+  return title === undefined ? undefined : { movieId: title, queue };
 }
 
 /** Opens the player. `replace` swaps the film, so Back still leads to where the first one was opened. */

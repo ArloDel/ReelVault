@@ -4,7 +4,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, LoaderCircle, Play, RotateCcw } from "lucide-react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { Control, Controls } from "@/components/player/Controls";
+import { NextEpisode } from "@/components/player/NextEpisode";
 import { Button } from "@/components/ui/button";
+import { useSettings } from "@/hooks/useSettings";
 import {
   endPlayback,
   getSettings,
@@ -13,6 +15,7 @@ import {
   type AppError,
   type PlaybackInfo,
 } from "@/lib/api";
+import { episodeCode } from "@/lib/episodes";
 import { formatClock } from "@/lib/format";
 import { errorText, t } from "@/lib/i18n";
 import {
@@ -29,7 +32,7 @@ import {
   unload,
   usePlayer,
 } from "@/lib/mpv";
-import { neighbors, startOf, useOpenPlayer, type PlayRequest } from "@/lib/playQueue";
+import { startOf, step, useOpenPlayer, type PlayRequest } from "@/lib/playQueue";
 import { cn } from "@/lib/utils";
 
 const HIDE_AFTER = 3000;
@@ -51,6 +54,9 @@ function Player({ request }: { request: PlayRequest }) {
   const [error, setError] = useState<AppError | null>(null);
   /** Waits for the user to say where the film starts. */
   const [question, setQuestion] = useState<{ saved: number; answer: (startSec: number) => void } | null>(null);
+  /** The episode ended, and its file is still there. */
+  const [finished, setFinished] = useState(false);
+  const autoNext = useSettings().data?.autoNext ?? false;
   const queryClient = useQueryClient();
   const { mediaId, save } = useProgress();
   const [fullscreen, setFullscreen] = useState(false);
@@ -59,9 +65,11 @@ function Player({ request }: { request: PlayRequest }) {
 
   const failure = error ?? (player.failed ? { code: "PLAYBACK_FAILED", message: "" } : null);
   const showControls = active || menuOpen || player.paused || player.ended || !player.ready || failure !== null;
-  const { prev, next } = neighbors(request.queue, request.movieId);
-  const goTo = (movieId: string | undefined) =>
-    movieId ? () => openPlayer({ movieId, queue: request.queue }, true) : undefined;
+  const previous = step(request, film, "previous");
+  const next = step(request, film, "next");
+  const episode = film?.episode && [episodeCode(film.episode), film.episode.title].filter(Boolean).join(" ");
+  const offersNext = finished && film?.kind === "series" && next !== undefined;
+  const goTo = (other: PlayRequest | undefined) => other && (() => openPlayer(other, true));
   const leave = () => void (window.history.state?.idx > 0 ? navigate(-1) : navigate("/movies"));
 
   function toggleFullscreen() {
@@ -115,21 +123,26 @@ function Player({ request }: { request: PlayRequest }) {
   const raised = showControls && player.ready;
   useEffect(() => raiseSubtitles(raised), [raised]);
 
-  // A drive that is pulled out looks like the end of the film, so ask whether the file is still there.
+  // A drive that is pulled out looks like the end of the film, so ask whether the file is still there
+  // before the next episode is offered.
   const { ended } = player;
   useEffect(() => {
     if (!ended || !film) return;
     let current = true;
-    preparePlayback(film.movieId, true, film.mediaFileId).catch(async (reason: AppError) => {
-      await save();
-      if (!current) return;
-      setError(reason);
-      // Without a film, no key can move the saved position any more.
-      mediaId.current = null;
-      unload();
-    });
+    preparePlayback(film.movieId, true, film.mediaFileId).then(
+      () => current && setFinished(true),
+      async (reason: AppError) => {
+        await save();
+        if (!current) return;
+        setError(reason);
+        // Without a film, no key can move the saved position any more.
+        mediaId.current = null;
+        unload();
+      },
+    );
     return () => {
       current = false;
+      setFinished(false);
     };
   }, [ended, film, save, mediaId]);
 
@@ -148,7 +161,7 @@ function Player({ request }: { request: PlayRequest }) {
       arrowdown: () => setVolume(player.volume - 5),
       m: toggleMute,
       f: toggleFullscreen,
-      escape: fullscreen ? toggleFullscreen : leave,
+      escape: offersNext ? () => setFinished(false) : fullscreen ? toggleFullscreen : leave,
     }[key];
     if (!action) return;
     event.preventDefault();
@@ -167,7 +180,7 @@ function Player({ request }: { request: PlayRequest }) {
   return (
     <main
       data-player
-      aria-label={film?.title ?? t("player.title")}
+      aria-label={film ? [film.title, episode].filter(Boolean).join(" ") : t("player.title")}
       className={cn(
         "dark relative h-full overflow-hidden text-white select-none",
         (!player.ready || failure) && "bg-black",
@@ -221,19 +234,27 @@ function Player({ request }: { request: PlayRequest }) {
           <Control label={t("common.back")} onClick={leave}>
             <ArrowLeft className="size-5" aria-hidden />
           </Control>
-          <p className="truncate font-medium">{film?.title}</p>
+          <div className="min-w-0">
+            <p className="truncate font-medium">{film?.title}</p>
+            {episode && <p className="truncate text-sm text-white/70">{episode}</p>}
+          </div>
         </header>
         <footer className="pointer-events-auto bg-linear-to-t from-black/85 to-transparent px-6 pt-12 pb-4">
           <Controls
             key={film?.mediaFileId}
+            kind={film?.kind ?? "movie"}
             fullscreen={fullscreen}
             onFullscreen={toggleFullscreen}
-            onPrevious={goTo(prev)}
+            onPrevious={goTo(previous)}
             onNext={goTo(next)}
             onMenu={setMenuOpen}
           />
         </footer>
       </div>
+
+      {offersNext && (
+        <NextEpisode counting={autoNext} onPlay={() => openPlayer(next, true)} onCancel={() => setFinished(false)} />
+      )}
     </main>
   );
 }
