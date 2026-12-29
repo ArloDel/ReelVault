@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sqlx::{SqlitePool, types::Json};
 
 use crate::error::AppResult;
 
@@ -38,11 +38,11 @@ impl Episode {
     }
 }
 
-/// The episodes of one series, or of all of them, by series: seasons first, then specials, then
-/// extras by file name. Files of removed folders are left out.
+/// The episodes of these series, by series: seasons first, then specials, then extras by file
+/// name. Files of removed folders are left out.
 pub async fn episodes(
     pool: &SqlitePool,
-    movie_id: Option<&str>,
+    movie_ids: &[&str],
 ) -> AppResult<HashMap<String, Vec<Episode>>> {
     // Files of one episode come one after another, the best first, as in `MovieDetail.files`.
     let files: Vec<EpisodeFile> = sqlx::query_as(
@@ -53,13 +53,13 @@ pub async fn episodes(
          JOIN library_folder lf ON lf.id = f.library_folder_id
          LEFT JOIN episode e ON e.movie_id = m.id AND e.season = f.season AND e.number = f.episode
          LEFT JOIN watch_progress p ON p.media_file_id = f.id
-         WHERE m.kind = 'series' AND (?1 IS NULL OR m.id = ?1) AND lf.removed_at IS NULL
+         WHERE m.id IN (SELECT value FROM json_each(?)) AND m.kind = 'series' AND lf.removed_at IS NULL
          ORDER BY m.id, f.episode IS NULL, iif(f.episode IS NULL, f.file_name, NULL),
             f.season = 0, f.season, f.episode, f.episode_end,
             CASE f.status WHEN 'available' THEN 0 WHEN 'offline' THEN 1 ELSE 2 END,
             f.width * f.height DESC NULLS LAST, f.file_name",
     )
-    .bind(movie_id)
+    .bind(Json(movie_ids))
     .fetch_all(pool)
     .await?;
 
@@ -190,11 +190,7 @@ mod tests {
     }
 
     async fn of_s(pool: &SqlitePool) -> Vec<Episode> {
-        episodes(pool, Some("s"))
-            .await
-            .unwrap()
-            .remove("s")
-            .unwrap()
+        episodes(pool, &["s"]).await.unwrap().remove("s").unwrap()
     }
 
     #[tokio::test]
@@ -221,9 +217,9 @@ mod tests {
             ["e2", "e10", "next", "special", "ova", "song-a", "song-b"]
         );
 
-        let all = episodes(&pool, None).await.unwrap();
-        assert_eq!((all.len(), all["s"].len(), all["t"].len()), (2, 7, 1));
-        assert!(episodes(&pool, Some("film")).await.unwrap().is_empty());
+        let both = episodes(&pool, &["s", "t", "film"]).await.unwrap();
+        assert_eq!((both.len(), both["s"].len(), both["t"].len()), (2, 7, 1));
+        assert!(episodes(&pool, &["film"]).await.unwrap().is_empty());
     }
 
     #[tokio::test]

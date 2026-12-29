@@ -242,8 +242,13 @@ async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<
         let count = sqlx::query_scalar(matching_films!("SELECT count(*)", ""));
         bind_filters!(count, query, hidden).fetch_one(pool).await?
     };
-    if items.iter().any(|card| card.kind == Kind::Series) {
-        let mut series = episodes(pool, None).await?;
+    let shown: Vec<&str> = items
+        .iter()
+        .filter(|card| card.kind == Kind::Series)
+        .map(|card| &*card.id)
+        .collect();
+    if !shown.is_empty() {
+        let mut series = episodes(pool, &shown).await?;
         for card in &mut items {
             if let Some(episodes) = series.remove(&card.id) {
                 card.show_episodes(&episodes);
@@ -424,7 +429,7 @@ pub async fn get_detail(
         file.path = text(&folder.join(&file.path))?.to_owned();
         film.files.push(file);
     }
-    film.episodes = episodes(pool, Some(movie_id))
+    film.episodes = episodes(pool, &[movie_id])
         .await?
         .remove(movie_id)
         .unwrap_or_default();
