@@ -145,19 +145,19 @@ Library dibuat dengan 0.1.0 yang dipasang: 2 film dan 7 episode yang masih tampi
 
 10.000 film, 200 series berisi 50 episode, dan 1 dari 20 file pernah diputar. Batasnya 100 ms.
 
-Saat diuji, prosesor laptop tertahan di sekitar 58% dari kecepatan dasarnya. Batas itu datang dari laptopnya, bukan dari aplikasi. Di keadaan itu tes belum lulus:
+Saat diuji, prosesor laptop tertahan di sekitar 58% dari kecepatan dasarnya. Batas itu datang dari laptopnya, bukan dari aplikasi. Di keadaan itu tes belum lulus. Kedua kolom memakai setelan build yang sama:
 
 | Query | Sebelum diperbaiki | Sesudah |
 |---|---|---|
-| Semua film dan series | 252 ms | 155 ms |
-| Film saja | 148 ms | 122 ms |
-| Series saja | 146 ms | 68 ms |
+| Semua film dan series | 252 ms | 157 ms |
+| Film saja | 148 ms | 129 ms |
+| Series saja | 146 ms | 74 ms |
 | Cari kata yang cocok dengan semua judul | 284 ms | 160 ms |
-| Cari nama pemeran | 37 ms | 58 ms |
-| Cari dengan semua filter | 134 ms | 142 ms |
-| Terakhir ditonton | 148 ms | 70 ms |
-| Urut rating | 255 ms | 154 ms |
-| Lanjutkan menonton | 158 ms | 72 ms |
+| Cari nama pemeran | 43 ms | 72 ms |
+| Cari dengan semua filter | 134 ms | 139 ms |
+| Terakhir ditonton | 148 ms | 74 ms |
+| Urut rating | 255 ms | 152 ms |
+| Lanjutkan menonton | 162 ms | 72 ms |
 
 Dua pencarian jadi lebih lambat, karena episode kini dibaca bersamaan dengan daftarnya.
 
