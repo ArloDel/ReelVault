@@ -208,7 +208,16 @@ function Place({
           {toSeason === null || toFirst === null || wrong(toSeason) || wrong(toFirst) ? (
             checked && <p className="text-destructive">{t("place.error.number")}</p>
           ) : (
-            target && <Result title={title} moved={moved} others={others} season={toSeason} first={toFirst} />
+            target && (
+              <Result
+                title={title}
+                moved={moved}
+                into={toSeries ? (target.newTitle ?? choices.find((series) => series.id === picked)?.title) : undefined}
+                others={others}
+                season={toSeason}
+                first={toFirst}
+              />
+            )
           )}
         </div>
         <div className="mt-6 flex items-center justify-end gap-2">
@@ -246,6 +255,7 @@ function Choice({ checked, onPick, children }: { checked: boolean; onPick: () =>
 function Result({
   title,
   moved,
+  into,
   others,
   season,
   first,
@@ -253,6 +263,8 @@ function Result({
   title: MovieDetail;
   /** None for a film. */
   moved: Episode[];
+  /** The other series it goes to. */
+  into: string | undefined;
   /** The episodes that are there and stay there. */
   others: Episode[];
   season: number;
@@ -269,11 +281,12 @@ function Result({
         : t("place.files", { count: moved.length });
   // ponytail: a film counts as one episode. The backend splits up the rare film that holds several.
   const last = first + Math.max(moved.length, 1) - 1;
+  const to = episodeRange(season, first, last);
   const codes = taken(others, season, first, last).map(episodeCode);
   return (
     <>
       <p className="font-medium break-words tabular-nums">
-        {t("place.result", { from, to: episodeRange(season, first, last) })}
+        {t("place.result", { from, to: into ? `${into} ${to}` : to })}
       </p>
       {codes.length > 0 && (
         <p className="text-muted-foreground">
