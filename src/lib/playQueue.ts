@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router";
-import type { Settings } from "./api";
+import type { MovieFile, Settings } from "./api";
 
 export interface PlayRequest {
   movieId: string;
@@ -9,6 +9,14 @@ export interface PlayRequest {
   resume?: boolean;
   /** Films of the list the user came from, for previous and next. */
   queue: string[];
+}
+
+/** The file watched last goes on, if it can play. Otherwise the first one: playable and sharpest. */
+export function fileToPlay(files: MovieFile[]): MovieFile | undefined {
+  const watched = files
+    .filter((file) => file.lastWatchedAt && file.status === "available")
+    .sort((a, b) => b.lastWatchedAt!.localeCompare(a.lastWatchedAt!));
+  return watched[0] ?? files[0];
 }
 
 /** The second to start at, or `ask` when the user wants to choose each time. */

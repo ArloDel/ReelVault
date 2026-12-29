@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { errorText, setLanguage, t } from "./i18n";
+import { errorText, setLanguage, t, tKind } from "./i18n";
 
 test("translates per language and falls back to the key", () => {
   setLanguage("id");
@@ -19,4 +19,11 @@ test("names an error by its code, else keeps its message", () => {
   setLanguage("en");
   expect(errorText({ code: "SCAN_RUNNING", message: "x" })).toBe(t("error.SCAN_RUNNING"));
   expect(errorText({ code: "SOMETHING_NEW", message: "Disk on fire" })).toBe("Disk on fire");
+});
+
+test("a text reads differently for a series only where it has to", () => {
+  setLanguage("id");
+  expect(tKind("movie", "detail.director")).toBe("Sutradara");
+  expect(tKind("series", "detail.director")).toBe("Kreator");
+  expect(tKind("series", "detail.cast")).toBe("Pemeran");
 });

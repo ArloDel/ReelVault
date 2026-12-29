@@ -45,7 +45,8 @@ export function FileList({
   );
 }
 
-function FileFacts({ file }: { file: MovieFile }) {
+/** Where a file is and what is in it. */
+export function FileFacts({ file }: { file: MovieFile }) {
   const facts = [
     [
       t("filter.resolution"),

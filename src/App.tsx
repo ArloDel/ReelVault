@@ -1,8 +1,8 @@
-import { Bookmark, Film, Heart, History } from "lucide-react";
+import { Bookmark, CalendarPlus, Film, Heart, History, Tv } from "lucide-react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { StartupGate } from "@/components/layout/StartupGate";
-import { GenresPage } from "@/pages/genres/GenresPage";
+import { GenrePage, GenresPage } from "@/pages/genres/GenresPage";
 import { HomePage } from "@/pages/home/HomePage";
 import { LibraryPage } from "@/pages/library/LibraryPage";
 import { MovieDetailPage } from "@/pages/movie-detail/MovieDetailPage";
@@ -31,6 +31,7 @@ export default function App() {
                 <MoviesPage
                   key="movies"
                   title="nav.movies"
+                  base={{ kind: "movie" }}
                   icon={Film}
                   emptyTitle="movies.empty"
                   emptyText="movies.emptyHint"
@@ -38,7 +39,22 @@ export default function App() {
               }
             />
             <Route path="movies/:movieId" element={<MovieDetailPage />} />
+            <Route
+              path="series"
+              element={
+                <MoviesPage
+                  key="series"
+                  title="nav.series"
+                  base={{ kind: "series" }}
+                  icon={Tv}
+                  emptyTitle="series.empty"
+                  emptyText="series.emptyHint"
+                />
+              }
+            />
+            <Route path="series/:movieId" element={<MovieDetailPage />} />
             <Route path="genres" element={<GenresPage />} />
+            <Route path="genres/:genreId" element={<GenrePage />} />
             <Route
               path="watchlist"
               element={
@@ -75,6 +91,19 @@ export default function App() {
                   icon={History}
                   emptyTitle="watched.empty"
                   emptyText="watched.emptyHint"
+                />
+              }
+            />
+            <Route
+              path="recently-added"
+              element={
+                <MoviesPage
+                  key="recently-added"
+                  title="home.added"
+                  base={{ sort: "added_desc" }}
+                  icon={CalendarPlus}
+                  emptyTitle="movies.empty"
+                  emptyText="movies.emptyHint"
                 />
               }
             />

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { useMovieAction } from "@/hooks/useMovies";
 import { useSettings } from "@/hooks/useSettings";
 import type { MovieCard as Movie } from "@/lib/api";
+import { episodeCode } from "@/lib/episodes";
 import { formatRuntime } from "@/lib/format";
 import { errorText, t } from "@/lib/i18n";
 import { useOpenPlayer } from "@/lib/playQueue";
@@ -15,28 +16,34 @@ import { Poster } from "./Poster";
 /** Height of the two lines under the poster, in pixels. The grid needs it to place its rows. */
 export const CAPTION_HEIGHT = 48;
 
-/** One film. Click opens it, hover shows its length and Play, right click shows its menu. */
+/** One film or series. Click opens it, hover shows its length or next episode and Play, right click shows its menu. */
 export function MovieCard({
   movie,
   queue,
+  continuing = false,
   ...link
 }: {
   movie: Movie;
   /** The list this card is in, for previous and next in the player. */
   queue: string[];
+  /** Shows the episode a series goes on with, instead of how many were watched. */
+  continuing?: boolean;
 } & Omit<ComponentProps<typeof Link>, "to">) {
   const action = useMovieAction();
   const openPlayer = useOpenPlayer();
   const resumes = useSettings().data?.resume !== "never";
   const available = movie.status === "available";
-  const runtime = formatRuntime(movie.runtime);
+  const next = movie.nextEpisode && episodeCode(movie.nextEpisode);
+  const episodes = continuing
+    ? next
+    : movie.episodeCount > 0 && t("season.watched", { watched: movie.watchedCount, count: movie.episodeCount });
   const started = movie.positionSec !== null && movie.positionSec > 0 && !movie.completed;
   const watched = started && movie.durationSec ? Math.min(100, (movie.positionSec! / movie.durationSec) * 100) : null;
 
   return (
     <MovieMenu movie={movie} action={action}>
       <article className="group/card relative">
-        <Link {...link} to={`/movies/${movie.id}`} state={{ queue }} className="block rounded-lg outline-none">
+        <Link {...link} to={`/${movie.kind === "series" ? "series" : "movies"}/${movie.id}`} state={{ queue }} className="block rounded-lg outline-none">
           <Poster
             path={movie.posterPath}
             title={movie.title}
@@ -46,7 +53,8 @@ export function MovieCard({
               !available && "opacity-45",
             )}
           />
-          {watched !== null && (
+          {/* The place in one episode says little about a series, unless the card is about that episode. */}
+          {watched !== null && (movie.kind === "movie" || continuing) && (
             <div
               className="absolute inset-x-2 h-1 overflow-hidden rounded-full bg-black/60 ring-1 ring-black/40"
               style={{ bottom: CAPTION_HEIGHT + 6 }}
@@ -65,8 +73,12 @@ export function MovieCard({
               </p>
             ) : (
               <p className="flex items-center gap-2.5 text-muted-foreground">
-                {movie.releaseYear && <span className="tabular-nums">{movie.releaseYear}</span>}
-                {available && movie.rating !== null && (
+                {available && episodes ? (
+                  <span className="truncate tabular-nums">{episodes}</span>
+                ) : (
+                  movie.releaseYear && <span className="tabular-nums">{movie.releaseYear}</span>
+                )}
+                {available && !episodes && movie.rating !== null && (
                   <span className="flex items-center gap-1 tabular-nums">
                     <Star className="size-3 fill-current" aria-hidden />
                     <span className="sr-only">{t("movie.rating")}</span>
@@ -86,7 +98,7 @@ export function MovieCard({
           className="pointer-events-none absolute inset-x-0 flex items-end justify-between rounded-b-lg bg-linear-to-t from-black/80 to-transparent p-3 pt-10 text-white opacity-0 transition-opacity group-focus-within/card:opacity-100 group-hover/card:opacity-100 motion-reduce:transition-none"
           style={{ bottom: CAPTION_HEIGHT }}
         >
-          <span className="text-sm tabular-nums">{runtime}</span>
+          <span className="text-sm tabular-nums">{next ?? formatRuntime(movie.runtime)}</span>
           <Button
             size="icon-lg"
             className="pointer-events-auto rounded-full"

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { neighbors, startOf } from "./playQueue";
+import type { MovieFile } from "./api";
+import { fileToPlay, neighbors, startOf } from "./playQueue";
 
 test("neighbors are the films next to this one in the list", () => {
   const queue = ["a", "b", "c"];
@@ -11,6 +12,13 @@ test("neighbors are the films next to this one in the list", () => {
 test("a film that is not in the list has no neighbors", () => {
   expect(neighbors(["a", "b"], "x")).toEqual({});
   expect(neighbors([], "x")).toEqual({});
+});
+
+test("the file watched last plays, unless its drive is away", () => {
+  const file = (id: string, lastWatchedAt: string | null, status = "available") => ({ id, lastWatchedAt, status }) as MovieFile;
+  expect(fileToPlay([file("sharp", null), file("old", "2026-01-01"), file("last", "2026-02-01")])?.id).toBe("last");
+  expect(fileToPlay([file("sharp", null), file("last", "2026-02-01", "offline")])?.id).toBe("sharp");
+  expect(fileToPlay([])).toBeUndefined();
 });
 
 test("a film starts where the button or the settings say", () => {

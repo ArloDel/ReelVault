@@ -18,7 +18,7 @@ const ROW = 20;
 
 export function HomePage() {
   // The same list as the Movies page, so opening that one next takes no time.
-  const all = useMovies({});
+  const all = useMovies({ kind: "movie" });
   const started = useQuery<Movie[], AppError>({ queryKey: ["movies", "continue"], queryFn: getContinueWatching });
   const added = useMovies({ sort: "added_desc", limit: ROW });
   const watched = useMovies({ recentlyWatched: true, sort: "watched_desc", limit: ROW });
@@ -80,8 +80,8 @@ function Dashboard({
       <h1 className="sr-only">{t("nav.home")}</h1>
       {hero === undefined ? <div className={HERO_HEIGHT} /> : hero && <Hero movie={hero} />}
       <div className="mt-8 space-y-6">
-        <MovieRow title={t("home.continue")} movies={started} />
-        <MovieRow title={t("home.added")} to="/movies?sort=added_desc" movies={added} />
+        <MovieRow title={t("home.continue")} movies={started} continuing />
+        <MovieRow title={t("home.added")} to="/recently-added" movies={added} />
         <MovieRow title={t("nav.recentlyWatched")} to="/recently-watched" movies={watched} />
         <MovieRow title={t("nav.watchlist")} to="/watchlist" movies={watchlist} />
         {genres.length > 0 && (
@@ -89,12 +89,12 @@ function Dashboard({
             {genres.map((genre) => (
               <Link
                 key={genre.id}
-                to={`/movies?genre=${encodeURIComponent(genre.id)}`}
+                to={`/genres/${encodeURIComponent(genre.id)}`}
                 className="flex h-24 flex-col justify-between rounded-lg bg-card p-4 outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring"
               >
                 <span className="truncate text-xl font-medium tracking-tight">{genre.name}</span>
                 <span className="text-sm text-muted-foreground tabular-nums">
-                  {t(genre.movieCount === 1 ? "movies.one" : "movies.count", { count: genre.movieCount })}
+                  {t(genre.movieCount === 1 ? "titles.one" : "titles.count", { count: genre.movieCount })}
                 </span>
               </Link>
             ))}
@@ -105,13 +105,23 @@ function Dashboard({
   );
 }
 
-function MovieRow({ title, to, movies }: { title: string; to?: string; movies: Movie[] }) {
+function MovieRow({
+  title,
+  to,
+  movies,
+  continuing,
+}: {
+  title: string;
+  to?: string;
+  movies: Movie[];
+  continuing?: boolean;
+}) {
   if (movies.length === 0) return null;
   const queue = movies.filter((movie) => movie.status === "available").map((movie) => movie.id);
   return (
     <Carousel title={title} to={to} itemClassName="w-40">
       {movies.map((movie) => (
-        <MovieCard key={movie.id} movie={movie} queue={queue} />
+        <MovieCard key={movie.id} movie={movie} queue={queue} continuing={continuing} />
       ))}
     </Carousel>
   );
