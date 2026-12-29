@@ -12,9 +12,9 @@ static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
 static BRACKETED_YEAR: LazyLock<Regex> = LazyLock::new(|| regex(r"[(\[]((?:19|20)\d{2})[)\]]"));
 static PLAIN_YEAR: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(?:19|20)\d{2}\b"));
 /// Everything from the first of these on describes the release, not the film.
-static TAG: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static TAG: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)\b(\d{3,4}p|\d{3,4}x\d{3,4}|4k|uhd|blu-?ray|b[dr]rip|web-?(rip|dl)|dvdrip|hdrip|hdtv|remux|[xh]\.?26[45]|hevc|xvid)\b",
+        r"(?i)\b(\d{3,4}p|\d{3,4}x\d{3,4}|4k|uhd|blu-?ray|b[dr]rip|web-?(rip|dl)|dvdrip|hdrip|hdtv|remux|[xh]\.?26[45]|hevc|xvid|(?:8|10|12)-?bit)\b",
     )
 });
 
@@ -35,7 +35,7 @@ pub fn parse_name(file_name: &str) -> ParsedName {
         .map_or(file_name.into(), |s| s.to_string_lossy());
     // `\b` counts `_` as part of a word.
     let stem = stem.replace('_', " ");
-    let name = &stem[PREFIX.find(&stem).map_or(0, |m| m.end())..];
+    let name = without_prefix(&stem);
 
     let (year, before, after) = match find_year(name) {
         Some((year, start, end)) => (Some(year), &name[..start], &name[end..]),
@@ -47,6 +47,11 @@ pub fn parse_name(file_name: &str) -> ParsedName {
         .find(|title| !title.is_empty())
         .unwrap_or_else(|| stem.trim().to_owned());
     ParsedName { title, year }
+}
+
+/// The name without the group or site in front of it.
+pub(crate) fn without_prefix(name: &str) -> &str {
+    &name[PREFIX.find(name).map_or(0, |m| m.end())..]
 }
 
 /// The year and where it sits in `name`.
@@ -155,6 +160,7 @@ mod tests {
         check(&[
             ("Interstellar.mkv", "Interstellar", None),
             ("Interstellar.1080p.BluRay.mkv", "Interstellar", None),
+            ("Interstellar 10bit.mkv", "Interstellar", None),
             ("[Grup] Dune.2021.1080p.mkv", "Dune", Some(2021)),
             (
                 "SITE.TLD-2001_ A Space Odyssey (1968)-1080p.mp4",
