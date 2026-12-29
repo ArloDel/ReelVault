@@ -14,7 +14,7 @@ static PLAIN_YEAR: LazyLock<Regex> = LazyLock::new(|| regex(r"\b(?:19|20)\d{2}\b
 /// Everything from the first of these on describes the release, not the film.
 pub(crate) static TAG: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)\b(\d{3,4}p|\d{3,4}x\d{3,4}|4k|uhd|blu-?ray|b[dr]rip|web-?(rip|dl)|dvdrip|hdrip|hdtv|remux|[xh]\.?26[45]|hevc|xvid)\b",
+        r"(?i)\b(\d{3,4}p|\d{3,4}x\d{3,4}|4k|uhd|blu-?ray|b[dr]rip|web-?(rip|dl)|dvdrip|hdrip|hdtv|remux|[xh]\.?26[45]|hevc|xvid|(?:8|10|12)-?bit)\b",
     )
 });
 
@@ -160,6 +160,7 @@ mod tests {
         check(&[
             ("Interstellar.mkv", "Interstellar", None),
             ("Interstellar.1080p.BluRay.mkv", "Interstellar", None),
+            ("Interstellar 10bit.mkv", "Interstellar", None),
             ("[Grup] Dune.2021.1080p.mkv", "Dune", Some(2021)),
             (
                 "SITE.TLD-2001_ A Space Odyssey (1968)-1080p.mp4",
