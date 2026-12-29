@@ -18,7 +18,7 @@ const ROW = 20;
 
 export function HomePage() {
   // The same list as the Movies page, so opening that one next takes no time.
-  const all = useMovies({});
+  const all = useMovies({ kind: "movie" });
   const started = useQuery<Movie[], AppError>({ queryKey: ["movies", "continue"], queryFn: getContinueWatching });
   const added = useMovies({ sort: "added_desc", limit: ROW });
   const watched = useMovies({ recentlyWatched: true, sort: "watched_desc", limit: ROW });
@@ -94,7 +94,7 @@ function Dashboard({
               >
                 <span className="truncate text-xl font-medium tracking-tight">{genre.name}</span>
                 <span className="text-sm text-muted-foreground tabular-nums">
-                  {t(genre.movieCount === 1 ? "movies.one" : "movies.count", { count: genre.movieCount })}
+                  {t(genre.movieCount === 1 ? "titles.one" : "titles.count", { count: genre.movieCount })}
                 </span>
               </Link>
             ))}

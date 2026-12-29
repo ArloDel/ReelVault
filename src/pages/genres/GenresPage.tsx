@@ -31,7 +31,7 @@ export function GenresPage() {
             >
               <span className="text-xl font-medium tracking-tight">{genre.name}</span>
               <span className="text-sm text-muted-foreground tabular-nums">
-                {t(genre.movieCount === 1 ? "movies.one" : "movies.count", { count: genre.movieCount })}
+                {t(genre.movieCount === 1 ? "titles.one" : "titles.count", { count: genre.movieCount })}
               </span>
             </Link>
           </li>

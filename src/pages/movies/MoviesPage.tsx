@@ -10,7 +10,7 @@ import { t } from "@/lib/i18n";
 import { FILTER_KEYS, toMovieQuery } from "@/lib/movieFilters";
 import { NeedsReview } from "./NeedsReview";
 
-/** A searchable wall of films: all of them, or the part that `base` picks, such as the watchlist. */
+/** A searchable wall of films and series: all of them, or the part that `base` picks, such as the watchlist. */
 export function MoviesPage({
   title,
   base = {},
@@ -27,6 +27,7 @@ export function MoviesPage({
   const [params] = useSearchParams();
   const query = { ...base, ...toMovieQuery(params) };
   const total = useMovies(query).data?.total;
+  const noun = base.kind ? { movie: "movies", series: "series" }[base.kind] : "titles";
 
   return (
     <div className="flex h-full flex-col gap-6">
@@ -34,7 +35,7 @@ export function MoviesPage({
         <h1 className="text-2xl font-semibold tracking-tight">{t(title)}</h1>
         {total !== undefined && (
           <p role="status" className="text-sm text-muted-foreground tabular-nums">
-            {t(total === 1 ? "movies.one" : "movies.count", { count: total })}
+            {t(`${noun}.${total === 1 ? "one" : "count"}`, { count: total })}
           </p>
         )}
         <NeedsReview base={base} />

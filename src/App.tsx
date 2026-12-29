@@ -31,6 +31,7 @@ export default function App() {
                 <MoviesPage
                   key="movies"
                   title="nav.movies"
+                  base={{ kind: "movie" }}
                   icon={Film}
                   emptyTitle="movies.empty"
                   emptyText="movies.emptyHint"
