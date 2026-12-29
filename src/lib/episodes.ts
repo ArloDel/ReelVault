@@ -76,3 +76,17 @@ export function freeNumber(episodes: Episode[], season: number): number {
   const taken = episodes.filter((episode) => episode.season === season).map((e) => e.numberEnd ?? e.number ?? 0);
   return Math.max(0, ...taken) + 1;
 }
+
+/** The episodes that already have a number from `first` to `last` in a season. */
+export function taken(episodes: Episode[], season: number, first: number, last: number): Episode[] {
+  return episodes.filter(
+    ({ season: s, number, numberEnd }) =>
+      s === season && number !== null && number <= last && (numberEnd ?? number) >= first,
+  );
+}
+
+/** False when a number is missing in between, or a file holds two. New numbers have neither. */
+export function inRow(episodes: Episode[]): boolean {
+  const first = episodes[0]?.number ?? null;
+  return first === null || episodes.every(({ number, numberEnd }, i) => number === first + i && numberEnd === null);
+}

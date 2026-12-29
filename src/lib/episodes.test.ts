@@ -7,8 +7,10 @@ import {
   episodeRange,
   freeNumber,
   groupSeasons,
+  inRow,
   scopeFiles,
   seasonName,
+  taken,
   upTo,
 } from "./episodes";
 import { setLanguage } from "./i18n";
@@ -83,6 +85,20 @@ test("the free number comes after the last one of the season", () => {
   expect(freeNumber(all, 1)).toBe(7);
   expect(freeNumber(all, 2)).toBe(10);
   expect(freeNumber(all, 3)).toBe(1);
+});
+
+test("numbers that are already in use are found", () => {
+  const all = [episode(1, 1), episode(1, 5, { numberEnd: 6 }), episode(2, 6), episode(1, null)];
+  expect(taken(all, 1, 6, 8)).toEqual([all[1]]);
+  expect(taken(all, 1, 1, 5)).toEqual([all[0], all[1]]);
+  expect(taken(all, 1, 2, 4)).toEqual([]);
+});
+
+test("episodes are in a row when no number is missing or double", () => {
+  expect(inRow([episode(1, 25), episode(1, 26), episode(1, 27)])).toBe(true);
+  expect(inRow([episode(1, 25), episode(1, 27)])).toBe(false);
+  expect(inRow([episode(1, 5, { numberEnd: 6 })])).toBe(false);
+  expect(inRow([episode(null, null), episode(null, null)])).toBe(true);
 });
 
 test("an episode shows its number, or both when a file holds two", () => {
