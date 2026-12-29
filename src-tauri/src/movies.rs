@@ -1,6 +1,9 @@
+use std::collections::HashMap;
+
 use chrono::{SecondsFormat, TimeDelta, Utc};
+use futures_util::future::try_join;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use sqlx::{SqlitePool, types::Json};
 
 use crate::{
     error::{AppError, AppResult},
@@ -60,9 +63,8 @@ pub enum Resolution {
 }
 
 /// Films without the value come last. Ties go by title.
-#[derive(Debug, Clone, Copy, Default, Deserialize, sqlx::Type)]
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[sqlx(rename_all = "snake_case")]
 pub enum Sort {
     #[default]
     TitleAsc,
@@ -74,7 +76,8 @@ pub enum Sort {
     WatchedDesc,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+/// `page!` lists the fields in this order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MovieCard {
     pub id: String,
@@ -96,12 +99,12 @@ pub struct MovieCard {
     pub favorite: bool,
     pub in_watchlist: bool,
     /// Without specials and extras. 0 for a film.
-    #[sqlx(skip)]
+    #[serde(skip_deserializing)]
     pub episode_count: usize,
-    #[sqlx(skip)]
+    #[serde(skip_deserializing)]
     pub watched_count: usize,
     /// `None` for a film, and for a series with nothing but extras.
-    #[sqlx(skip)]
+    #[serde(skip_deserializing)]
     pub next_episode: Option<EpisodeNumber>,
 }
 
@@ -117,7 +120,7 @@ pub struct MoviePage {
 /// still in the library; `best` ranks the best file of each film with one, `p` is the progress of
 /// the file watched last. Both are gathered once: looking them up per film is slow on a full list.
 macro_rules! matching_films {
-    ($select:literal, $rest:literal) => {
+    ($select:literal $(, $rest:literal)*) => {
         concat!(
             "WITH live AS NOT MATERIALIZED (
                 SELECT f.* FROM media_file f JOIN library_folder lf ON lf.id = f.library_folder_id
@@ -129,7 +132,7 @@ macro_rules! matching_films {
              ),
              -- SQLite takes the other columns from the row that has the max.
              last AS MATERIALIZED (
-                SELECT f.movie_id, w.media_file_id, w.position_sec, w.duration_sec, w.completed,
+                SELECT f.movie_id, w.media_file_id, w.position_sec, coalesce(w.duration_sec, f.duration) AS duration_sec, w.completed,
                     max(w.last_watched_at) AS last_watched_at
                 FROM watch_progress w CROSS JOIN live f ON f.id = w.media_file_id GROUP BY f.movie_id
              ) ",
@@ -162,8 +165,26 @@ macro_rules! matching_films {
                 AND (NOT ?11 OR p.media_file_id IS NOT NULL)
                 AND (?12 IS NULL OR m.created_at >= ?12)
                 AND (NOT ?14 OR m.match_state IN ('needs_review', 'not_found'))
-                AND (?15 IS NULL OR m.kind = ?15) ",
-            $rest
+                AND (?15 IS NULL OR m.kind = ?15) "
+            $(, $rest)*
+        )
+    };
+}
+
+/// One page of cards, ordered by `$first` and then by title. An order picked inside the query is
+/// slow on a full list, and so is a column per field.
+macro_rules! page {
+    ($first:literal) => {
+        matching_films!(
+            "SELECT json_array(m.id, m.kind, m.title, m.release_year, m.runtime, m.rating, m.poster_path,
+                CASE best.rank WHEN 0 THEN 'available' WHEN 1 THEN 'offline' ELSE 'missing' END,
+                p.position_sec, p.duration_sec,
+                json(iif(p.completed, 'true', 'false')),
+                json(iif(m.favorited_at IS NULL, 'false', 'true')),
+                json(iif(m.watchlisted_at IS NULL, 'false', 'true')))",
+            "ORDER BY ",
+            $first,
+            "m.title COLLATE NOCASE, m.release_year, m.id LIMIT ?16 OFFSET ?17"
         )
     };
 }
@@ -199,38 +220,37 @@ pub async fn list_hidden(pool: &SqlitePool) -> AppResult<Vec<MovieCard>> {
 }
 
 async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<MoviePage> {
-    let page = sqlx::query_as(matching_films!(
-        "SELECT m.id, m.kind, m.title, m.release_year, m.runtime, m.rating, m.poster_path,
-            CASE best.rank WHEN 0 THEN 'available' WHEN 1 THEN 'offline' ELSE 'missing' END AS status,
-            p.position_sec,
-            coalesce(p.duration_sec, (SELECT duration FROM media_file WHERE id = p.media_file_id)) AS duration_sec,
-            coalesce(p.completed, 0) AS completed,
-            m.favorited_at IS NOT NULL AS favorite,
-            m.watchlisted_at IS NOT NULL AS in_watchlist",
-        "ORDER BY
-            CASE ?16 WHEN 'added_asc' THEN m.created_at END,
-            CASE ?16
-                WHEN 'title_desc' THEN m.title
-                WHEN 'added_desc' THEN m.created_at
-                WHEN 'year_desc' THEN m.release_year
-                WHEN 'rating_desc' THEN m.rating
-                WHEN 'watched_desc' THEN p.last_watched_at
-            END COLLATE NOCASE DESC NULLS LAST,
-            m.title COLLATE NOCASE, m.release_year, m.id
-         LIMIT ?17 OFFSET ?18"
-    ));
-    let mut items: Vec<MovieCard> = bind_filters!(page, query, hidden)
-        .bind(query.sort)
-        // SQLite reads a negative limit as none.
-        .bind(query.limit.unwrap_or(-1))
-        .bind(query.offset)
-        .fetch_all(pool)
-        .await?;
+    let page = sqlx::query_scalar(match query.sort {
+        Sort::TitleAsc => page!(""),
+        Sort::TitleDesc => page!("m.title COLLATE NOCASE DESC, "),
+        Sort::AddedDesc => page!("m.created_at DESC, "),
+        Sort::AddedAsc => page!("m.created_at, "),
+        Sort::YearDesc => page!("m.release_year DESC NULLS LAST, "),
+        Sort::RatingDesc => page!("m.rating DESC NULLS LAST, "),
+        Sort::WatchedDesc => page!("p.last_watched_at DESC NULLS LAST, "),
+    });
+    let page = async {
+        let cards: Vec<Json<MovieCard>> = bind_filters!(page, query, hidden)
+            // SQLite reads a negative limit as none.
+            .bind(query.limit.unwrap_or(-1))
+            .bind(query.offset)
+            .fetch_all(pool)
+            .await?;
+        Ok(cards.into_iter().map(|Json(card)| card).collect::<Vec<_>>())
+    };
+    // A full list needs most episodes. Reading them at the same time as the cards is faster than
+    // waiting to know which.
+    let full = query.limit.is_none() && query.kind != Some(Kind::Movie);
+    let (mut items, mut series) = if full {
+        try_join(page, every_episode(pool)).await?
+    } else {
+        (page.await?, HashMap::new())
+    };
     let total = if query.limit.is_none() && query.offset == 0 {
         // Nothing was cut off. Counting would find every film a second time.
         items.len() as i64
     } else {
-        let count = sqlx::query_scalar(matching_films!("SELECT count(*)", ""));
+        let count = sqlx::query_scalar(matching_films!("SELECT count(*)"));
         bind_filters!(count, query, hidden).fetch_one(pool).await?
     };
     let shown: Vec<&str> = items
@@ -238,15 +258,24 @@ async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<
         .filter(|card| card.kind == Kind::Series)
         .map(|card| &*card.id)
         .collect();
-    if !shown.is_empty() {
-        let mut series = episodes(pool, &shown).await?;
-        for card in &mut items {
-            if let Some(episodes) = series.remove(&card.id) {
-                card.show_episodes(&episodes);
-            }
+    if !full && !shown.is_empty() {
+        series = episodes(pool, &shown, false).await?;
+    }
+    for card in &mut items {
+        if let Some(episodes) = series.remove(&card.id) {
+            card.show_episodes(&episodes);
         }
     }
     Ok(MoviePage { items, total })
+}
+
+/// Of every series, without texts.
+async fn every_episode(pool: &SqlitePool) -> AppResult<HashMap<String, Vec<Episode>>> {
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM movie WHERE kind = 'series'")
+        .fetch_all(pool)
+        .await?;
+    let ids: Vec<&str> = ids.iter().map(|id| &**id).collect();
+    episodes(pool, &ids, false).await
 }
 
 impl MovieCard {
@@ -413,7 +442,7 @@ pub async fn get_detail(
         file.path = text(&folder.join(&file.path))?.to_owned();
         film.files.push(file);
     }
-    film.episodes = episodes(pool, &[movie_id])
+    film.episodes = episodes(pool, &[movie_id], true)
         .await?
         .remove(movie_id)
         .unwrap_or_default();

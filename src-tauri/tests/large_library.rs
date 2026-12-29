@@ -2,13 +2,17 @@ use std::time::{Duration, Instant};
 
 use reelvault_lib::{
     db,
-    movies::{MovieQuery, Resolution, Sort, get_movies},
+    movies::{Kind, MovieQuery, Resolution, Sort, get_movies},
+    playback::continue_watching,
     scanner::reindex_movie,
 };
 
 const FILMS: usize = 10_000;
+const SERIES: usize = 200;
 const LIMIT: Duration = Duration::from_millis(100);
 
+/// 10,000 films, and 200 series with 50 episodes each. One file in 20 was started.
+///
 /// Film `n` is from 1930 + n % 90, has genre n % 8, actors n % 400 and n % 7, and rating n % 10.
 const SEED: &str = "
     INSERT INTO library_folder (id, name, volume_id, rel_path, last_known_path)
@@ -35,6 +39,19 @@ const SEED: &str = "
     FROM seed ORDER BY id;
 
     INSERT INTO watch_progress SELECT 'file' || n, 60, 6000, 0, '2026-01-01T00:00:00.000Z' FROM seed WHERE n % 20 = 0;
+
+    INSERT INTO movie (id, title, kind, release_year, synopsis, rating, directors_json, cast_json, created_at, updated_at)
+    SELECT 'series' || n, 'The Silent Harbor Series ' || n, 'series', 1930 + n % 90, 'More letters.', n % 10,
+        json_array('Director' || n), json_array('Extra' || (n % 7)), '2021-01-01T00:00:00.000Z', ''
+    FROM seed WHERE n < 200;
+
+    INSERT INTO media_file (id, movie_id, library_folder_id, rel_path, file_name, file_size, modified_at, duration, season, episode)
+    SELECT 'episode' || n, 'series' || (n / 50), 'f', 's' || n || '.mkv', 's' || n || '.mkv', 1, '', 1400,
+        1 + n % 50 / 25, 1 + n % 25
+    FROM seed ORDER BY id;
+
+    INSERT INTO episode SELECT 'series' || (n / 50), 1 + n % 50 / 25, 1 + n % 25, 'Title ' || n, 'What happens.' FROM seed;
+    INSERT INTO watch_progress SELECT 'episode' || n, 60, 1400, 1, '2026-01-02T00:00:00.000Z' FROM seed WHERE n % 20 = 0;
     DROP TABLE seed;
 ";
 
@@ -50,7 +67,7 @@ async fn ten_thousand_movies() {
         .fetch_all(&mut *tx)
         .await
         .unwrap();
-    assert_eq!(ids.len(), FILMS);
+    assert_eq!(ids.len(), FILMS + SERIES);
     for id in &ids {
         reindex_movie(&mut tx, id).await.unwrap();
     }
@@ -62,9 +79,25 @@ async fn ten_thousand_movies() {
         ..all()
     };
     let cases = [
-        ("everything", all(), FILMS),
-        // The first letters typed match every film.
-        ("search that matches all", find("th"), FILMS),
+        ("everything", all(), FILMS + SERIES),
+        (
+            "every film",
+            MovieQuery {
+                kind: Some(Kind::Movie),
+                ..all()
+            },
+            FILMS,
+        ),
+        (
+            "every series",
+            MovieQuery {
+                kind: Some(Kind::Series),
+                ..all()
+            },
+            SERIES,
+        ),
+        // The first letters typed match every title.
+        ("search that matches all", find("th"), FILMS + SERIES),
         ("search by actor", find("actor399"), 25),
         (
             "search and every filter",
@@ -87,7 +120,7 @@ async fn ten_thousand_movies() {
                 sort: Sort::WatchedDesc,
                 ..all()
             },
-            FILMS / 20,
+            FILMS / 20 + SERIES,
         ),
         (
             "sorted by rating",
@@ -95,7 +128,7 @@ async fn ten_thousand_movies() {
                 sort: Sort::RatingDesc,
                 ..all()
             },
-            FILMS,
+            FILMS + SERIES,
         ),
     ];
     let mut slow = vec![];
@@ -114,6 +147,17 @@ async fn ten_thousand_movies() {
         if best >= LIMIT {
             slow.push(format!("{name}: {best:?}"));
         }
+    }
+    let mut best = Duration::MAX;
+    for _ in 0..5 {
+        let start = Instant::now();
+        let started = continue_watching(&pool).await.unwrap();
+        best = best.min(start.elapsed());
+        assert_eq!(started.len(), FILMS / 20 + SERIES);
+    }
+    println!("continue watching: {best:?}");
+    if best >= LIMIT {
+        slow.push(format!("continue watching: {best:?}"));
     }
     assert!(slow.is_empty(), "over {LIMIT:?}: {slow:?}");
 }

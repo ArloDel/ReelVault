@@ -108,3 +108,72 @@ Perbaikan nomor 2 disempurnakan dan nomor 3 dibuat setelah uji cabut kabel. Kedu
 - "Buka saat Windows menyala" dengan menyalakan ulang Windows.
 - TMDB dengan kunci asli.
 - Windows 10 dan komputer lain.
+
+# Uji akhir series (Task 28)
+
+**Hasil: semua lulus, kecuali kecepatan yang belum terbukti.** Lihat "Kecepatan".
+
+Diuji 2026-12-29 di komputer yang sama, dengan versi 0.2.0 yang dipasang lewat installer dan identitas uji `com.reelvault.test`. Video uji dibuat sendiri, 2 menit per file.
+
+## Naik dari 0.1.0
+
+Library dibuat dengan 0.1.0 yang dipasang: 2 film dan 7 episode yang masih tampil sebagai film sendiri-sendiri. Lalu 0.2.0 dipasang di atasnya, dibuka, dan di-scan.
+
+| Yang dicek | Hasil |
+|---|---|
+| Film | LULUS. Judul, posisi 50 detik, Daftar Tonton, dan sinopsis tulisan sendiri tetap ada |
+| Episode | LULUS. 7 kartu jadi 2 series, isi 3 dan 4 episode |
+| Progres episode | LULUS. Yang selesai tetap selesai, yang di detik 45 tetap di detik 45 |
+| Favorit pada satu episode | LULUS. Pindah ke seriesnya |
+| Cadangan | LULUS. `before-migration-3.db` dibuat sebelum database diubah |
+
+## Alur penuh
+
+| Yang dicoba | Hasil |
+|---|---|
+| Batch anime `[Grup] Judul - 01 [1080p].mkv` | LULUS |
+| Series dua musim | LULUS |
+| Folder campuran film dan series | LULUS. 1 film dan 1 series |
+| `SP1` dan `NCOP1` | LULUS. Masuk Spesial dan Lainnya |
+| Tiga film `Kota 1` sampai `Kota 3` terbaca sebagai series | LULUS. "Jadikan film" membuat tiga film |
+| Episode 4 dipindah ke musim 2 | LULUS |
+| Putar | LULUS. Lanjut dari posisi terakhir, panel hitung mundur muncul, episode berikutnya terputar sendiri |
+| Scan ulang | LULUS. Semua pembetulan tetap |
+| File video | LULUS. Ukuran dan waktu ubah sama sebelum dan sesudah |
+
+## Kecepatan
+
+10.000 film, 200 series berisi 50 episode, dan 1 dari 20 file pernah diputar. Batasnya 100 ms.
+
+Saat diuji, prosesor laptop tertahan di sekitar 58% dari kecepatan dasarnya. Batas itu datang dari laptopnya, bukan dari aplikasi. Di keadaan itu tes belum lulus. Kedua kolom memakai setelan build yang sama:
+
+| Query | Sebelum diperbaiki | Sesudah |
+|---|---|---|
+| Semua film dan series | 252 ms | 157 ms |
+| Film saja | 148 ms | 129 ms |
+| Series saja | 146 ms | 74 ms |
+| Cari kata yang cocok dengan semua judul | 284 ms | 160 ms |
+| Cari nama pemeran | 43 ms | 72 ms |
+| Cari dengan semua filter | 134 ms | 139 ms |
+| Terakhir ditonton | 148 ms | 74 ms |
+| Urut rating | 255 ms | 152 ms |
+| Lanjutkan menonton | 162 ms | 72 ms |
+
+Dua pencarian jadi lebih lambat, karena episode kini dibaca bersamaan dengan daftarnya.
+
+Daftar 10.000 film versi lama butuh 75 ms di kecepatan normal dan 128 ms saat prosesor tertahan. Dengan perbandingan itu, yang terlambat di atas kira-kira 94 ms di kecepatan normal. Itu perkiraan, bukan hasil ukur. Tes perlu diulang saat prosesor pulih.
+
+## Installer 0.2.0
+
+| Langkah | Hasil |
+|---|---|
+| Pasang di atas 0.1.0 lewat jendela installer | LULUS. Semua file data sama persis |
+| Copot | LULUS. Folder aplikasi, pintasan, dan entri Windows hilang. Semua file data sama persis |
+
+Installer 76 MB, terpasang 242 MB. Yang diuji memakai identitas uji. Installer dengan identitas asli sudah dibuat, tetapi belum dipasang.
+
+## Belum diuji
+
+- File series asli. Tidak ada contoh yang tersedia.
+- Series dengan TMDB asli.
+- Mencabut HDD saat menonton series. Baru disimulasikan.
