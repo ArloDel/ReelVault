@@ -22,7 +22,7 @@ use walkdir::{DirEntry, WalkDir};
 
 use crate::{
     db::begin_write,
-    episode::{EpisodeName, read_episodes},
+    episode::{EpisodeName, read_episodes, read_known},
     error::{AppError, AppResult},
     ffprobe::ProbeInfo,
     filename::{ParsedName, normalize_title, parse_name},
@@ -701,6 +701,16 @@ async fn move_file(
     folder_id: &str,
     found: &Found,
 ) -> AppResult<()> {
+    let episode_path: Option<String> = sqlx::query_scalar(
+        "SELECT f.rel_path FROM media_file f JOIN movie m ON m.id = f.movie_id
+         WHERE f.id = ? AND m.kind = 'series' AND f.placement_locked = 0",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(old_path) = episode_path {
+        renumber(conn, id, &old_path, &found.rel_path).await?;
+    }
     sqlx::query(
         "UPDATE media_file SET library_folder_id = ?, rel_path = ?, file_name = ?, file_size = ?,
             modified_at = ?, status = 'available'
@@ -711,6 +721,36 @@ async fn move_file(
     .bind(&found.file_name)
     .bind(found.size)
     .bind(&found.modified_at)
+    .bind(id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Gives an episode the number in its new name. A name that still says the same changes nothing,
+/// because the file may have a better number by now.
+async fn renumber(
+    conn: &mut SqliteConnection,
+    id: &str,
+    old_path: &str,
+    new_path: &str,
+) -> AppResult<()> {
+    let number = |name: &EpisodeName| (name.season, name.episode, name.episode_end);
+    let Some(name) = read_known(new_path) else {
+        return Ok(());
+    };
+    if read_known(old_path).is_some_and(|old| number(&old) == number(&name)) {
+        return Ok(());
+    }
+    // An extra has no season. An episode without one stays in its season.
+    sqlx::query(
+        "UPDATE media_file SET season = iif(?1 IS NULL AND ?2 IS NOT NULL, coalesce(season, 1), ?1),
+            episode = ?2, episode_end = ?3
+         WHERE id = ?4",
+    )
+    .bind(name.season)
+    .bind(name.episode)
+    .bind(name.episode_end)
     .bind(id)
     .execute(conn)
     .await?;
@@ -1774,6 +1814,76 @@ pub(crate) mod tests {
                 .unwrap();
             assert_eq!(found, [hidden], "{sql}");
         }
+    }
+
+    /// Renames the one file of a new library and scans again. `sql` runs in between.
+    async fn renamed(from: &str, sql: &'static str, to: &str) -> String {
+        let lib = library().await;
+        lib.write(from);
+        lib.scan().await;
+        add_progress(&lib, from, 600).await;
+        change(&lib, sql).await;
+        let to = lib.dir.path().join(to);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::rename(lib.dir.path().join(from), &to).unwrap();
+        assert_eq!(lib.scan().await.moved, 1);
+        let rel = to.strip_prefix(lib.dir.path()).unwrap().to_str().unwrap();
+        assert_eq!(progress_of(&lib.ctx.pool, rel).await, Some(600));
+        let file = placed(&lib).await.remove(0);
+        file.split(" < ").next().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn renamed_episode_gets_its_new_number() {
+        for (from, to, expected) in [
+            ("Judul S01E01.mkv", "Judul S02E03-E04.mkv", "Judul S2 E3-4"),
+            ("Judul S02E03-E04.mkv", "Judul S02E03.mkv", "Judul S2 E3"),
+            // The new name says less. What it does not say stays.
+            ("Judul S02E03.mkv", "Judul - 05.mkv", "Judul S2 E5"),
+            ("Judul S02E03.mkv", "Judul.mkv", "Judul S2 E3"),
+            ("Judul S02E03.mkv", "Judul - NCOP1.mkv", "Judul"),
+        ] {
+            assert_eq!(renamed(from, "", to).await, expected, "{to}");
+        }
+    }
+
+    #[tokio::test]
+    async fn moved_episode_keeps_its_progress() {
+        // Numbered by hand or by TMDB. The place of a file does not change that.
+        let sql = "UPDATE media_file SET season = 2, episode = 1";
+        for to in [
+            "Baru\\[Grup] Judul - 25.mkv",
+            "[Lain] Judul - 25 [1080p].mkv",
+        ] {
+            assert_eq!(
+                renamed("[Grup] Judul - 25.mkv", sql, to).await,
+                "Judul S2 E1",
+                "{to}"
+            );
+        }
+        let to = "Judul\\Season 3\\[Grup] Judul - 25.mkv";
+        assert_eq!(
+            renamed("[Grup] Judul - 25.mkv", "", to).await,
+            "Judul S3 E25"
+        );
+    }
+
+    #[tokio::test]
+    async fn renamed_locked_episode_keeps_its_number() {
+        let sql = "UPDATE media_file SET placement_locked = 1";
+        assert_eq!(
+            renamed("Judul S01E01.mkv", sql, "Judul S02E03.mkv").await,
+            "Judul S1 E1"
+        );
+    }
+
+    #[tokio::test]
+    async fn renamed_film_gets_no_number() {
+        let sql = "UPDATE movie SET match_state = 'matched'";
+        assert_eq!(
+            renamed("Judul.mkv", sql, "Judul S01E01.mkv").await,
+            "film Judul"
+        );
     }
 
     #[tokio::test]
