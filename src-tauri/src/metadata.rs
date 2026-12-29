@@ -147,7 +147,7 @@ impl Metadata {
                 result => result,
             };
         }
-        match choose(&tmdb.search(&title, year).await?, &title, year) {
+        match choose(&tmdb.search(Kind::Movie, &title, year).await?, &title, year) {
             MatchDecision::Auto(id) => self.fill(&tmdb, movie_id, &id).await,
             MatchDecision::Review => self.set_state(movie_id, "needs_review").await,
             MatchDecision::None => self.set_state(movie_id, "not_found").await,
@@ -156,7 +156,10 @@ impl Metadata {
 
     /// Films to choose from. The user may have changed title and year first.
     pub async fn search(&self, title: &str, year: Option<i32>) -> AppResult<Vec<Candidate>> {
-        self.provider().await?.search(title, year).await
+        self.provider()
+            .await?
+            .search(Kind::Movie, title, year)
+            .await
     }
 
     /// Takes the film the user picked.
@@ -269,7 +272,7 @@ impl Metadata {
 
     /// Takes over everything TMDB knows, except for locked fields.
     async fn fill(&self, tmdb: &Tmdb, movie_id: &str, tmdb_id: &str) -> AppResult<()> {
-        let found = tmdb.details(tmdb_id).await?;
+        let found = tmdb.details(Kind::Movie, tmdb_id).await?;
         let locked = Film::load(&mut *self.pool.acquire().await?, movie_id)
             .await?
             .locked;
