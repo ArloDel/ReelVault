@@ -10,7 +10,7 @@ use crate::{
     error::{AppError, AppResult},
     metadata::{Field, Film, MoviePatch, change_film},
     movies::Kind,
-    scanner::{find_movie, now},
+    scanner::{find_movie, find_series, now},
     series::PLACES,
     volume::{local_dir, local_file},
 };
@@ -234,24 +234,23 @@ pub async fn import(pool: &SqlitePool, artwork: &Artwork, path: &Path) -> AppRes
             continue;
         }
         summary.matched += 1;
-        let mut stand_in = None;
-        if let Some((movie_id, by_name)) = title {
-            unused.extend(change_film(&mut tx, &movie_id, |film| film.restore(saved)).await?);
-            // Another copy of the film: its best file goes on where the old one stopped.
-            if by_name {
-                stand_in = sqlx::query_scalar(
-                    "SELECT id FROM media_file WHERE movie_id = ?
-                     ORDER BY width * height DESC NULLS LAST, file_name LIMIT 1",
-                )
-                .bind(&movie_id)
-                .fetch_optional(&mut *tx)
-                .await?;
-            }
+        if let Some((movie_id, _)) = &title {
+            unused.extend(change_film(&mut tx, movie_id, |film| film.restore(saved)).await?);
         }
         for (file, known) in saved.files.iter().zip(known) {
-            if let Some(progress) = &file.progress
-                && let Some(id) = known.map(|file| file.id).or_else(|| stand_in.clone())
-            {
+            let Some(progress) = &file.progress else {
+                continue;
+            };
+            let id = match (known, &title) {
+                (Some(known), _) => Some(known.id),
+                // Another copy: its best file goes on where the old one stopped.
+                (None, Some((movie_id, _))) if saved.kind == Kind::Series => {
+                    best_file(&mut tx, movie_id, file.season, file.episode).await?
+                }
+                (None, Some((movie_id, true))) => best_file(&mut tx, movie_id, None, None).await?,
+                _ => None,
+            };
+            if let Some(id) = id {
                 progress.restore(&mut tx, &id).await?;
             }
         }
@@ -274,18 +273,40 @@ async fn find(
     if let Some(file) = same_kind {
         return Ok(Some((file.movie_id.clone(), false)));
     }
-    let Some(year) = saved.release_year else {
-        return Ok(None);
-    };
     for title in [Some(&saved.title), saved.original_title.as_ref()]
         .into_iter()
         .flatten()
     {
-        if let Some(movie_id) = find_movie(conn, title, year).await? {
+        let found = match (saved.kind, saved.release_year) {
+            (Kind::Series, year) => find_series(conn, title, year).await?,
+            (Kind::Movie, Some(year)) => find_movie(conn, title, year).await?,
+            // Too many films share a title.
+            (Kind::Movie, None) => None,
+        };
+        if let Some(movie_id) = found {
             return Ok(Some((movie_id, true)));
         }
     }
     Ok(None)
+}
+
+/// The best file of a film, or of one episode.
+async fn best_file(
+    conn: &mut SqliteConnection,
+    movie_id: &str,
+    season: Option<i64>,
+    episode: Option<i64>,
+) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT f.id FROM media_file f JOIN movie m ON m.id = f.movie_id
+         WHERE m.id = ? AND (m.kind = 'movie' OR (f.season = ? AND f.episode = ?))
+         ORDER BY f.width * f.height DESC NULLS LAST, f.file_name LIMIT 1",
+    )
+    .bind(movie_id)
+    .bind(season)
+    .bind(episode)
+    .fetch_optional(conn)
+    .await?)
 }
 
 /// A file here with the same content as one in the export.
@@ -747,6 +768,35 @@ mod tests {
         assert_eq!(new.import(&content).await.unwrap().matched, 3);
         assert_eq!(state(&new).await, ["Samudra series 1x1:100 1x2:200 1x3"]);
         assert_eq!(new.text("SELECT synopsis FROM movie").await, None);
+    }
+
+    #[tokio::test]
+    async fn other_copy_of_a_series_matches_by_number() {
+        let old = scanned(&SAMUDRA).await;
+        old.write("Samudra - 04.mkv");
+        old.write("Samudra - NCOP1.mkv");
+        old.scan().await;
+        old.run("UPDATE movie SET favorited_at = '2026-01-01T00:00:00.000Z'")
+            .await;
+        watch(&old, 4).await;
+        old.run("DELETE FROM watch_progress WHERE position_sec = 100;
+             INSERT INTO watch_progress SELECT id, 50, 90, 0, '2026-02-01T00:00:00.000Z' FROM media_file WHERE episode IS NULL")
+            .await;
+        let content = serde_json::to_vec(&old.export().await).unwrap();
+
+        // Other files, and only three of them.
+        let new = scanned(
+            &SAMUDRA
+                .map(|file| ["Anime/", file].concat())
+                .each_ref()
+                .map(|f| f.as_str()),
+        )
+        .await;
+        assert_eq!(new.import(&content).await.unwrap().matched, 1);
+        assert_eq!(
+            state(&new).await,
+            ["Samudra series favorite 1x1 1x2:200 1x3:300"]
+        );
     }
 
     #[tokio::test]
