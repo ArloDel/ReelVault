@@ -511,8 +511,10 @@ impl Numbering {
             }
         }
         for (id, (season, first, last)) in self.places {
+            // The user may have placed it while TMDB was asked.
             sqlx::query(
-                "UPDATE media_file SET season = ?, episode = ?, episode_end = ? WHERE id = ?",
+                "UPDATE media_file SET season = ?, episode = ?, episode_end = ?
+                 WHERE id = ? AND placement_locked = 0",
             )
             .bind(season)
             .bind(first)
@@ -589,12 +591,14 @@ async fn delete_movie(conn: &mut SqliteConnection, id: &str) -> AppResult<()> {
 }
 
 /// Puts files under another title. Watch progress belongs to the file and comes along. A title
-/// that has no files left goes, and what the user did to it moves to the new one.
+/// that has no files left goes, and being a favorite and the like moves to the new one. What it
+/// was called does not. Returns the pictures nothing shows any more.
 pub(crate) async fn move_to_title(
     conn: &mut SqliteConnection,
     media_ids: &[String],
     movie_id: &str,
-) -> AppResult<()> {
+) -> AppResult<Vec<String>> {
+    let mut unused = Vec::new();
     for media_id in media_ids {
         let old: String = sqlx::query_scalar("SELECT movie_id FROM media_file WHERE id = ?")
             .bind(media_id)
@@ -624,12 +628,15 @@ pub(crate) async fn move_to_title(
                 .await?;
         if !has_files {
             let mut title = Film::load(conn, movie_id).await?;
-            title.absorb(Film::load(conn, &old).await?);
+            let mut gone = Film::load(conn, &old).await?;
+            unused.extend([gone.poster_path.take(), gone.backdrop_path.take()]);
+            gone.locked.0.clear();
+            title.absorb(gone);
             delete_movie(conn, &old).await?;
             title.save(conn).await?;
         }
     }
-    Ok(())
+    Ok(unused.into_iter().flatten().collect())
 }
 
 /// The part of a film that lookups and edits work on.
@@ -1028,6 +1035,7 @@ mod tests {
         artwork::JPG,
         db::test_pool,
         movies::{MovieDetail, MovieQuery, get_detail, get_movies},
+        series::{Target, make_film, place_episodes},
         settings,
         tmdb::fake::{Reply, Server, json as reply},
         volume::FakeVolumes,
@@ -1245,6 +1253,28 @@ mod tests {
         for private in ["Secret", "hidden", "mkv", "E:", "1A2B3C4D"] {
             assert!(!requests.contains(private), "{private}");
         }
+    }
+
+    #[tokio::test]
+    async fn title_that_takes_files_keeps_its_own_details() {
+        let lib = library().await;
+        lib.add("1", "Dune", Some(2021)).await;
+        lib.add("2", "Home Video", None).await;
+        lib.edit("2", json!({ "title": "Mine", "synopsis": "Mine." }))
+            .await
+            .unwrap();
+        lib.run("UPDATE movie SET favorited_at = '2026', poster_path = 'mine.jpg' WHERE id = '2'")
+            .await;
+        let mut db = lib.metadata.pool.acquire().await.unwrap();
+        let unused = move_to_title(&mut db, &["2".into()], "1").await.unwrap();
+        drop(db);
+        assert_eq!(unused, ["mine.jpg"]);
+        let film = lib.film("1").await;
+        assert_eq!((&*film.title, film.synopsis), ("Dune", None));
+        assert_eq!((film.poster_path, film.files.len()), (None, 2));
+        assert!(film.locked_fields.is_empty());
+        assert!(film.favorite);
+        assert_eq!(lib.find("mine").await, 0);
     }
 
     #[tokio::test]
@@ -1554,6 +1584,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lookup_respects_the_placement() {
+        let files = ["Naruto - 25", "Naruto - 26", "Naruto - 27"];
+        let lib = library_with_series(
+            "Naruto",
+            &files
+                .map(|name| format!("{name} > 1x{}", &name[9..]))
+                .each_ref()
+                .map(|file| &**file),
+        )
+        .await;
+        let pool = &lib.metadata.pool;
+        make_film(pool, files[0]).await.unwrap();
+        let series = Target::SeriesId("s".into());
+        place_episodes(pool, &[files[1].into()], series, 1, 3)
+            .await
+            .unwrap();
+        // Also when the user picks another series and comes back.
+        for tmdb_id in ["10", "20", "10"] {
+            lib.metadata.apply("s", tmdb_id).await.unwrap();
+        }
+        assert_eq!(lib.places().await, ["1x3 Title 10 1x3", "2x3 Title 10 2x3"]);
+        assert_eq!(lib.film("s").await.files.len(), 2);
+    }
+
+    #[tokio::test]
     async fn another_series_counts_from_the_file_name_again() {
         let lib =
             library_with_series("Naruto", &["Naruto - 25 > 1x25", "Naruto - 99 > 1x99"]).await;
@@ -1595,24 +1650,41 @@ mod tests {
         assert_eq!(lib.film("t").await.files.len(), 2);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn file_that_comes_during_the_lookup_is_asked_for_later() {
+    /// A library where something happens while TMDB is asked about season 1.
+    async fn library_that_changes_during_a_lookup(sql: &'static str) -> Library {
         let pool = std::sync::Arc::new(std::sync::OnceLock::<SqlitePool>::new());
         let shared = pool.clone();
         let lib = library_with(move |path| {
             if path.contains("/season/1") {
-                let add = sqlx::raw_sql(
-                    "INSERT OR IGNORE INTO media_file (id, movie_id, library_folder_id, rel_path, file_name, file_size,
-                        modified_at, season, episode) VALUES ('new', 's', 'f', 'Naruto S02E01.mkv', '', 1, '', 2, 1)",
-                )
-                .execute(shared.get().unwrap());
+                let change = sqlx::raw_sql(sql).execute(shared.get().unwrap());
                 let runtime = tokio::runtime::Handle::current();
-                tokio::task::block_in_place(|| runtime.block_on(add)).unwrap();
+                tokio::task::block_in_place(|| runtime.block_on(change)).unwrap();
             }
             tv(path)
         })
         .await;
         pool.set(lib.metadata.pool.clone()).unwrap();
+        lib
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn placement_during_the_lookup_wins() {
+        let lib = library_that_changes_during_a_lookup(
+            "UPDATE media_file SET season = 1, episode = 3, placement_locked = 1",
+        )
+        .await;
+        lib.add_series("s", "Naruto", &["Naruto - 25 > 1x25"]).await;
+        lib.run_queue().await;
+        assert_eq!(lib.places().await, ["1x3 Title 10 1x3"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn file_that_comes_during_the_lookup_is_asked_for_later() {
+        let lib = library_that_changes_during_a_lookup(
+            "INSERT OR IGNORE INTO media_file (id, movie_id, library_folder_id, rel_path, file_name, file_size,
+                modified_at, season, episode) VALUES ('new', 's', 'f', 'Naruto S02E01.mkv', '', 1, '', 2, 1)",
+        )
+        .await;
         lib.add_series("s", "Naruto", &["Naruto S01E01 > 1x1"])
             .await;
         lib.run_queue().await;

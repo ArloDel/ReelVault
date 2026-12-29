@@ -97,6 +97,8 @@ pub fn run() {
             playback::commands::reset_progress,
             playback::commands::set_watched,
             playback::commands::get_continue_watching,
+            series::commands::place_episodes,
+            series::commands::make_film,
             settings::commands::get_settings,
             settings::commands::update_setting,
             autostart::commands::get_open_at_login,

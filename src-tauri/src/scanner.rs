@@ -770,10 +770,7 @@ async fn add_file(
     let episode = episodes.get(&found.rel_path);
     let movie_id = match episode {
         Some(name) => find_or_add_series(conn, folder_id, episodes, name).await?,
-        None => {
-            let runtime = info.and_then(|i| i.duration_sec).map(|sec| (sec + 30) / 60);
-            find_or_add_movie(conn, &film_name(&found.rel_path), runtime).await?
-        }
+        None => film_of_file(conn, &found.rel_path, info.and_then(|i| i.duration_sec)).await?,
     };
     sqlx::query(
         "INSERT INTO media_file (id, movie_id, library_folder_id, rel_path, file_name, file_size, modified_at,
@@ -843,6 +840,16 @@ async fn update_file(
     Ok(())
 }
 
+/// The film a file is, by its name.
+pub(crate) async fn film_of_file(
+    conn: &mut SqliteConnection,
+    rel_path: &str,
+    duration_sec: Option<i64>,
+) -> AppResult<String> {
+    let runtime = duration_sec.map(|sec| (sec + 30) / 60);
+    find_or_add_movie(conn, &film_name(rel_path), runtime).await
+}
+
 /// Films merge only when the title and the year match. Without a year every file is its own film.
 async fn find_or_add_movie(
     conn: &mut SqliteConnection,
@@ -857,7 +864,7 @@ async fn find_or_add_movie(
     add_title(conn, "movie", &name.title, name.year, runtime).await
 }
 
-async fn add_title(
+pub(crate) async fn add_title(
     conn: &mut SqliteConnection,
     kind: &str,
     title: &str,
@@ -1571,7 +1578,7 @@ pub(crate) mod tests {
     }
 
     /// Every file as `Title (year) S1 E2 < rel_path`, sorted by path. A film shows as `film Title`.
-    async fn placed(lib: &Library) -> Vec<String> {
+    pub(crate) async fn placed(lib: &Library) -> Vec<String> {
         sqlx::query_scalar(
             "SELECT iif(m.kind = 'movie', 'film ', '') || m.title || coalesce(' (' || m.release_year || ')', '')
                 || coalesce(' S' || f.season, '') || coalesce(' E' || f.episode, '')
@@ -1583,7 +1590,7 @@ pub(crate) mod tests {
         .unwrap()
     }
 
-    async fn change(lib: &Library, sql: &'static str) {
+    pub(crate) async fn change(lib: &Library, sql: &'static str) {
         sqlx::raw_sql(sql).execute(&lib.ctx.pool).await.unwrap();
     }
 
