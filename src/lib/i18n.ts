@@ -1,4 +1,4 @@
-import type { AppError } from "./api";
+import type { AppError, Kind } from "./api";
 
 const en = {
   "nav.main": "Main navigation",
@@ -320,6 +320,14 @@ const en = {
   "episode.code": "S{season} E{number}",
   "episode.special": "Special {number}",
   "episode.name": "Episode {number}",
+  "detail.director.series": "Creator",
+  "edit.directors.series": "Creators, one per line",
+  "match.results.series": "Series found on TMDB",
+  "match.nothing.series": "TMDB found no series. Try another title, or leave the year empty.",
+  "match.apply.series": "Use this series",
+  "notice.needs_review.series": "TMDB has more than one series that could be this one.",
+  "notice.needs_review.action.series": "Pick the series",
+  "notice.not_found.series": "TMDB does not know a series with this title and year.",
 };
 
 const id: typeof en = {
@@ -642,6 +650,14 @@ const id: typeof en = {
   "episode.code": "M{season} E{number}",
   "episode.special": "Spesial {number}",
   "episode.name": "Episode {number}",
+  "detail.director.series": "Kreator",
+  "edit.directors.series": "Kreator, satu per baris",
+  "match.results.series": "Series yang ditemukan di TMDB",
+  "match.nothing.series": "TMDB tidak menemukan series. Coba judul lain, atau kosongkan tahunnya.",
+  "match.apply.series": "Pakai series ini",
+  "notice.needs_review.series": "Ada beberapa series di TMDB yang mirip dengan series ini.",
+  "notice.needs_review.action.series": "Pilih series",
+  "notice.not_found.series": "TMDB tidak punya series dengan judul dan tahun ini.",
 };
 
 const dictionaries: Record<Language, Record<string, string>> = { en, id };
@@ -657,6 +673,12 @@ export function setLanguage(lang: Language): void {
 export function t(key: string, values?: Record<string, string | number>): string {
   const text = dictionaries[language][key] ?? key;
   return values ? text.replace(/\{(\w+)\}/g, (slot, name: string) => String(values[name] ?? slot)) : text;
+}
+
+/** The text about a film. A series has its own where the words differ: the same key with `.series`. */
+export function tKind(kind: Kind, key: string, values?: Record<string, string | number>): string {
+  const own = `${key}.${kind}`;
+  return t(own in dictionaries[language] ? own : key, values);
 }
 
 /** The error in the user's language, or the backend's own message for a code without text. */

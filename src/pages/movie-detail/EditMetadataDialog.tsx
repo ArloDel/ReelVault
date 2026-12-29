@@ -15,7 +15,7 @@ import {
   type LockedField,
   type MovieDetail,
 } from "@/lib/api";
-import { errorText, t } from "@/lib/i18n";
+import { errorText, t, tKind } from "@/lib/i18n";
 import { fieldError, toForm, toPatch, type MetadataForm } from "@/lib/metadataForm";
 
 const FIELDS: { name: keyof MetadataForm; rows?: number; inputMode?: "numeric" | "decimal"; className: string }[] = [
@@ -138,7 +138,7 @@ function EditForm({ movie, onClose }: { movie: MovieDetail; onClose: () => void 
               return (
                 <div key={name} className={className}>
                   <div className="mb-1 flex items-center justify-between text-sm">
-                    <label htmlFor={id + name}>{t(`edit.${name}`)}</label>
+                    <label htmlFor={id + name}>{tKind(movie.kind, `edit.${name}`)}</label>
                     {unlock(name)}
                   </div>
                   {rows ? (

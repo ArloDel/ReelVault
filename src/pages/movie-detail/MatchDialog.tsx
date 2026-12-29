@@ -7,7 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { setMovieDialog } from "@/hooks/useMovieDialog";
 import { useMovie, useMovieAction } from "@/hooks/useMovies";
 import { applyCandidate, searchCandidates, type AppError, type Candidate, type MovieDetail } from "@/lib/api";
-import { errorText, t } from "@/lib/i18n";
+import { errorText, t, tKind } from "@/lib/i18n";
 import { fieldError, toPatch } from "@/lib/metadataForm";
 import { cn } from "@/lib/utils";
 import { inputClass } from "./EditMetadataDialog";
@@ -118,7 +118,7 @@ function Match({ movie, onClose }: { movie: MovieDetail; onClose: () => void }) 
           </p>
         ) : found.data?.length ? (
           <fieldset>
-            <legend className="sr-only">{t("match.results")}</legend>
+            <legend className="sr-only">{tKind(movie.kind, "match.results")}</legend>
             <div className="divide-y">
               {found.data.map((film) => (
                 <Result key={film.id} film={film} picked={film.id === picked} onPick={() => setPicked(film.id)} />
@@ -127,7 +127,7 @@ function Match({ movie, onClose }: { movie: MovieDetail; onClose: () => void }) 
           </fieldset>
         ) : (
           <p role="status" className="p-6 text-sm text-muted-foreground">
-            {t("match.nothing")}
+            {tKind(movie.kind, "match.nothing")}
           </p>
         )}
       </div>
@@ -146,7 +146,7 @@ function Match({ movie, onClose }: { movie: MovieDetail; onClose: () => void }) 
           disabled={!choice || found.isFetching || apply.isPending}
           onClick={() => apply.mutate(() => applyCandidate(movie.id, choice!.id), { onSuccess: onClose })}
         >
-          {t(apply.isPending ? "match.applying" : "match.apply")}
+          {tKind(movie.kind, apply.isPending ? "match.applying" : "match.apply")}
         </Button>
       </div>
     </Modal>
