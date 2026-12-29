@@ -290,7 +290,7 @@ pub async fn make_film(pool: &SqlitePool, media_id: &str) -> AppResult<(String, 
 }
 
 /// Seasons and numbers a user can mean. Leaves room to count on.
-const PLACES: RangeInclusive<i64> = 0..=99_999;
+pub(crate) const PLACES: RangeInclusive<i64> = 0..=99_999;
 
 #[derive(sqlx::FromRow)]
 struct PlacedFile {
