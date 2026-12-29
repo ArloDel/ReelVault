@@ -4,7 +4,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, LoaderCircle, Play, RotateCcw } from "lucide-react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { Control, Controls } from "@/components/player/Controls";
+import { NextEpisode } from "@/components/player/NextEpisode";
 import { Button } from "@/components/ui/button";
+import { useSettings } from "@/hooks/useSettings";
 import {
   endPlayback,
   getSettings,
@@ -52,6 +54,9 @@ function Player({ request }: { request: PlayRequest }) {
   const [error, setError] = useState<AppError | null>(null);
   /** Waits for the user to say where the film starts. */
   const [question, setQuestion] = useState<{ saved: number; answer: (startSec: number) => void } | null>(null);
+  /** The episode ended, and its file is still there. */
+  const [finished, setFinished] = useState(false);
+  const autoNext = useSettings().data?.autoNext ?? false;
   const queryClient = useQueryClient();
   const { mediaId, save } = useProgress();
   const [fullscreen, setFullscreen] = useState(false);
@@ -63,6 +68,7 @@ function Player({ request }: { request: PlayRequest }) {
   const previous = step(request, film, "previous");
   const next = step(request, film, "next");
   const episode = film?.episode && [episodeCode(film.episode), film.episode.title].filter(Boolean).join(" ");
+  const offersNext = finished && film?.kind === "series" && next !== undefined;
   const goTo = (other: PlayRequest | undefined) => other && (() => openPlayer(other, true));
   const leave = () => void (window.history.state?.idx > 0 ? navigate(-1) : navigate("/movies"));
 
@@ -117,21 +123,26 @@ function Player({ request }: { request: PlayRequest }) {
   const raised = showControls && player.ready;
   useEffect(() => raiseSubtitles(raised), [raised]);
 
-  // A drive that is pulled out looks like the end of the film, so ask whether the file is still there.
+  // A drive that is pulled out looks like the end of the film, so ask whether the file is still there
+  // before the next episode is offered.
   const { ended } = player;
   useEffect(() => {
     if (!ended || !film) return;
     let current = true;
-    preparePlayback(film.movieId, true, film.mediaFileId).catch(async (reason: AppError) => {
-      await save();
-      if (!current) return;
-      setError(reason);
-      // Without a film, no key can move the saved position any more.
-      mediaId.current = null;
-      unload();
-    });
+    preparePlayback(film.movieId, true, film.mediaFileId).then(
+      () => current && setFinished(true),
+      async (reason: AppError) => {
+        await save();
+        if (!current) return;
+        setError(reason);
+        // Without a film, no key can move the saved position any more.
+        mediaId.current = null;
+        unload();
+      },
+    );
     return () => {
       current = false;
+      setFinished(false);
     };
   }, [ended, film, save, mediaId]);
 
@@ -150,7 +161,7 @@ function Player({ request }: { request: PlayRequest }) {
       arrowdown: () => setVolume(player.volume - 5),
       m: toggleMute,
       f: toggleFullscreen,
-      escape: fullscreen ? toggleFullscreen : leave,
+      escape: offersNext ? () => setFinished(false) : fullscreen ? toggleFullscreen : leave,
     }[key];
     if (!action) return;
     event.preventDefault();
@@ -240,6 +251,10 @@ function Player({ request }: { request: PlayRequest }) {
           />
         </footer>
       </div>
+
+      {offersNext && (
+        <NextEpisode counting={autoNext} onPlay={() => openPlayer(next, true)} onCancel={() => setFinished(false)} />
+      )}
     </main>
   );
 }
