@@ -1,4 +1,7 @@
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::{BTreeMap, HashSet, btree_map::Entry},
+    path::Path,
+};
 
 use reqwest::Client;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -8,12 +11,14 @@ use tokio::sync::Notify;
 use crate::{
     artwork::Artwork,
     db::begin_write,
+    episode::read_known,
     error::{AppError, AppResult},
     movies::{Kind, unknown_movie},
     scanner::{now, reindex_movie, unindex_movie},
     settings::{TMDB_API_KEY, get_setting, settings},
     tmdb::{
-        Candidate, MatchDecision, MetadataProvider, ProviderMovie, Servers, Tmdb, choose, client,
+        Candidate, MatchDecision, MetadataProvider, ProviderEpisode, ProviderMovie, Servers, Tmdb,
+        choose, choose_series, client, continue_count, is_same_title,
     },
 };
 
@@ -132,8 +137,8 @@ impl Metadata {
     /// Finds one film on TMDB, or refreshes it when it was found before.
     pub async fn look_up(&self, movie_id: &str) -> AppResult<()> {
         let tmdb = self.provider().await?;
-        let (title, year, known_id): (String, Option<i32>, Option<String>) =
-            sqlx::query_as("SELECT title, release_year, tmdb_id FROM movie WHERE id = ?")
+        let (kind, title, year, known_id): (Kind, String, Option<i32>, Option<String>) =
+            sqlx::query_as("SELECT kind, title, release_year, tmdb_id FROM movie WHERE id = ?")
                 .bind(movie_id)
                 .fetch_optional(&self.pool)
                 .await?
@@ -147,7 +152,11 @@ impl Metadata {
                 result => result,
             };
         }
-        match choose(&tmdb.search(Kind::Movie, &title, year).await?, &title, year) {
+        let decision = match kind {
+            Kind::Movie => choose(&tmdb.search(kind, &title, year).await?, &title, year),
+            Kind::Series => find_series(&tmdb, &title, year).await?,
+        };
+        match decision {
             MatchDecision::Auto(id) => self.fill(&tmdb, movie_id, &id).await,
             MatchDecision::Review => self.set_state(movie_id, "needs_review").await,
             MatchDecision::None => self.set_state(movie_id, "not_found").await,
@@ -270,12 +279,14 @@ impl Metadata {
         result
     }
 
-    /// Takes over everything TMDB knows, except for locked fields.
+    /// Takes over everything TMDB knows, except for locked fields. All of it or nothing.
     async fn fill(&self, tmdb: &Tmdb, movie_id: &str, tmdb_id: &str) -> AppResult<()> {
-        let found = tmdb.details(Kind::Movie, tmdb_id).await?;
-        let locked = Film::load(&mut *self.pool.acquire().await?, movie_id)
-            .await?
-            .locked;
+        let film = Film::load(&mut *self.pool.acquire().await?, movie_id).await?;
+        let found = tmdb.details(film.kind, tmdb_id).await?;
+        let numbering = match film.kind {
+            Kind::Movie => None,
+            Kind::Series => Some(self.number(tmdb, &film, &found).await?),
+        };
         // Before the transaction, so a slow download never holds up a scan.
         let mut pictures = [None, None];
         for (picture, field, url) in [
@@ -283,14 +294,88 @@ impl Metadata {
             (1, Field::Backdrop, &found.backdrop_url),
         ] {
             if let Some(url) = url
-                && !locked.contains(&field)
+                && !film.locked.contains(&field)
             {
                 pictures[picture] = self.artwork.download(&self.client, url).await?;
             }
         }
         let [poster, backdrop] = pictures;
-        self.change(movie_id, |film| film.take(found, poster, backdrop))
-            .await
+
+        let mut tx = begin_write(&self.pool).await?;
+        // Before twins merge, because their files were counted too.
+        let changed = match &numbering {
+            Some(numbering) => {
+                numbering.files != EpisodeFile::load(&mut tx, movie_id, &found.id).await?
+            }
+            None => false,
+        };
+        let unused =
+            change_film(&mut tx, movie_id, |film| film.take(found, poster, backdrop)).await?;
+        if let Some(numbering) = numbering {
+            numbering.save(&mut tx, movie_id).await?;
+        }
+        if changed {
+            // A scan was faster. What it brought is asked for next time.
+            sqlx::query("UPDATE movie SET match_state = 'pending' WHERE id = ?")
+                .bind(movie_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        for picture in unused {
+            self.artwork.remove_custom(&picture);
+        }
+        Ok(())
+    }
+
+    /// Asks for the seasons that have files, and finds out where files belong whose name has no
+    /// season: number 25 is the first of season 2 when season 1 has 24.
+    async fn number(
+        &self,
+        tmdb: &Tmdb,
+        film: &Film,
+        series: &ProviderMovie,
+    ) -> AppResult<Numbering> {
+        let files =
+            EpisodeFile::load(&mut *self.pool.acquire().await?, &film.id, &series.id).await?;
+        // The places another series gave to the files mean nothing here.
+        let start_over = film.tmdb_id.as_ref().is_some_and(|id| *id != series.id);
+        let mut seasons = BTreeMap::new();
+        let mut places = Vec::new();
+        for file in &files {
+            let episodes = season_of(tmdb, series, &mut seasons, file.season).await?;
+            let is_known = episodes
+                .iter()
+                .any(|episode| episode.number == file.episode);
+            if file.placement_locked || (is_known && !start_over) {
+                continue;
+            }
+            let Some(name) = read_known(&file.rel_path).filter(|name| name.season.is_none()) else {
+                continue;
+            };
+            let Some(number) = name.episode else {
+                continue;
+            };
+            let mut place = None;
+            if let Some((season, nth)) = continue_count(number, &series.seasons) {
+                // Not the place itself, because a season may go on where the last one stopped.
+                let episodes = season_of(tmdb, series, &mut seasons, season).await?;
+                let more = name.episode_end.map_or(0, |end| end - number) as usize;
+                let last = episodes.get(nth - 1 + more).filter(|_| more > 0);
+                place = episodes
+                    .get(nth - 1)
+                    .map(|first| (season, first.number, last.map(|episode| episode.number)));
+            }
+            if start_over {
+                place = place.or(Some((1, number, name.episode_end)));
+            }
+            places.extend(place.map(|place| (file.id.clone(), place)));
+        }
+        Ok(Numbering {
+            files,
+            seasons,
+            places,
+        })
     }
 
     /// Changes one film, see [`change_film`].
@@ -305,10 +390,9 @@ impl Metadata {
     }
 
     /// Films to look up, oldest first. Only those the user can see.
-    /// Series wait: a film of the same name would match them.
     async fn waiting(&self) -> AppResult<Vec<String>> {
         Ok(sqlx::query_scalar(
-            "SELECT m.id FROM movie m WHERE m.match_state = 'pending' AND m.kind = 'movie' AND m.hidden_at IS NULL AND EXISTS (
+            "SELECT m.id FROM movie m WHERE m.match_state = 'pending' AND m.hidden_at IS NULL AND EXISTS (
                 SELECT 1 FROM media_file f JOIN library_folder lf ON lf.id = f.library_folder_id
                 WHERE f.movie_id = m.id AND lf.removed_at IS NULL
              ) ORDER BY m.created_at, m.id",
@@ -324,6 +408,114 @@ impl Metadata {
             .bind(movie_id)
             .execute(&self.pool)
             .await?;
+        Ok(())
+    }
+}
+
+/// Searches a series. Anime is often named the Japanese way, which only the other titles have.
+async fn find_series(tmdb: &Tmdb, title: &str, year: Option<i32>) -> AppResult<MatchDecision> {
+    let mut found = tmdb.search(Kind::Series, title, year).await?;
+    if !found.iter().any(|series| series.is_called(title)) {
+        found.truncate(3);
+        for series in &mut found {
+            let titles = tmdb.alternative_titles(&series.id).await?;
+            if titles.iter().any(|other| is_same_title(other, title)) {
+                series.title = title.to_owned();
+            }
+        }
+    }
+    Ok(choose_series(&found, title, year))
+}
+
+/// The episodes of a season, asked for once. Empty when the series has no such season.
+async fn season_of<'a>(
+    tmdb: &Tmdb,
+    series: &ProviderMovie,
+    seasons: &'a mut BTreeMap<i64, Vec<ProviderEpisode>>,
+    number: i64,
+) -> AppResult<&'a [ProviderEpisode]> {
+    Ok(match seasons.entry(number) {
+        Entry::Occupied(known) => known.into_mut(),
+        Entry::Vacant(slot) => {
+            let exists = series.seasons.iter().any(|(season, _)| *season == number);
+            slot.insert(if exists {
+                tmdb.season(&series.id, number).await?
+            } else {
+                vec![]
+            })
+        }
+    })
+}
+
+/// A numbered file of a series.
+#[derive(Debug, PartialEq, sqlx::FromRow)]
+struct EpisodeFile {
+    id: String,
+    rel_path: String,
+    season: i64,
+    episode: i64,
+    placement_locked: bool,
+}
+
+impl EpisodeFile {
+    /// Also those of series that will merge with this one, because TMDB says they are the same.
+    async fn load(
+        conn: &mut SqliteConnection,
+        movie_id: &str,
+        tmdb_id: &str,
+    ) -> AppResult<Vec<Self>> {
+        Ok(sqlx::query_as(
+            "SELECT f.id, f.rel_path, f.season, f.episode, f.placement_locked
+             FROM movie m JOIN media_file f ON f.movie_id = m.id
+             WHERE (m.id = ? OR (m.tmdb_id = ? AND m.kind = 'series'))
+                AND f.season IS NOT NULL AND f.episode IS NOT NULL
+             ORDER BY f.id",
+        )
+        .bind(movie_id)
+        .bind(tmdb_id)
+        .fetch_all(conn)
+        .await?)
+    }
+}
+
+/// What TMDB says about the episodes of a series.
+struct Numbering {
+    /// The files it is about, as they were.
+    files: Vec<EpisodeFile>,
+    seasons: BTreeMap<i64, Vec<ProviderEpisode>>,
+    /// Files to move: season, first and last number.
+    places: Vec<(String, (i64, i64, Option<i64>))>,
+}
+
+impl Numbering {
+    async fn save(self, conn: &mut SqliteConnection, movie_id: &str) -> AppResult<()> {
+        sqlx::query("DELETE FROM episode WHERE movie_id = ?")
+            .bind(movie_id)
+            .execute(&mut *conn)
+            .await?;
+        for (season, episodes) in self.seasons {
+            for episode in episodes {
+                sqlx::query("INSERT OR IGNORE INTO episode (movie_id, season, number, title, synopsis) VALUES (?, ?, ?, ?, ?)")
+                    .bind(movie_id)
+                    .bind(season)
+                    .bind(episode.number)
+                    .bind(episode.title)
+                    .bind(episode.synopsis)
+                    .execute(&mut *conn)
+                    .await?;
+            }
+        }
+        for (id, (season, first, last)) in self.places {
+            sqlx::query(
+                "UPDATE media_file SET season = ?, episode = ?, episode_end = ? WHERE id = ?",
+            )
+            .bind(season)
+            .bind(first)
+            .bind(last)
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+        }
         Ok(())
     }
 }
@@ -1121,13 +1313,308 @@ mod tests {
         assert_eq!(lib.film("2").await.match_state, "matched");
     }
 
+    /// TMDB with Naruto (24 and 12 episodes), Long (61, then 62 and 63) and some that are found by
+    /// another title only.
+    fn tv(path: &str) -> Reply {
+        let series =
+            |id: i64, name: &str| json!({ "id": id, "name": name, "first_air_date": "2002-10-03" });
+        let sizes: &[(i64, i64, i64)] = match path.split(['/', '?']).nth(2) {
+            Some("10") => &[(0, 1, 2), (1, 1, 24), (2, 1, 12)],
+            Some("20") => &[(1, 1, 61), (2, 62, 2)],
+            Some("30") => &[(1, 1, 50)],
+            _ => &[],
+        };
+        let parts: Vec<_> = path.split(['/', '?']).collect();
+        match parts[1..] {
+            ["search", "tv", query, ..] => reply(json!({ "results": match query {
+                q if q.contains("query=Naruto") => vec![series(10, "Naruto")],
+                q if q.contains("query=Long") => vec![series(20, "Long")],
+                q if q.contains("query=Kyojin") => vec![series(1, "Titan"), series(10, "Attack on Titan"), series(3, "Giant")],
+                q if q.contains("query=Twice") => vec![series(2, "One"), series(4, "Two")],
+                q if q.contains("query=Fourth") => vec![series(1, "A"), series(3, "B"), series(5, "C"), series(6, "D")],
+                _ => vec![],
+            }})),
+            ["tv", id, "alternative_titles", ..] => reply(json!({ "results": match id {
+                "10" => vec![json!({ "title": "Kyojin" })],
+                "2" | "4" => vec![json!({ "title": "Twice" })],
+                "6" => vec![json!({ "title": "Fourth" })],
+                _ => vec![],
+            }})),
+            ["tv", id, "season", number, ..] => {
+                let size = sizes
+                    .iter()
+                    .find(|(season, ..)| season.to_string() == number);
+                let Some((season, first, count)) = size else {
+                    return (404, "", b"{}".to_vec());
+                };
+                reply(json!({ "episodes": (*first..first + count).map(|n| json!({
+                    "episode_number": n, "name": format!("Title {id} {season}x{n}"), "overview": "Something.",
+                })).collect::<Vec<_>>() }))
+            }
+            ["tv", id, ..] if !sizes.is_empty() => reply(json!({
+                "id": id.parse::<i64>().unwrap(), "name": format!("Series {id}"), "first_air_date": "2002-10-03",
+                "created_by": [{ "name": "Masashi" }],
+                "seasons": sizes.iter().map(|(season, _, count)| json!({ "season_number": season, "episode_count": count }))
+                    .collect::<Vec<_>>(),
+            })),
+            _ => (404, "", b"{}".to_vec()),
+        }
+    }
+
+    /// A library with one series, `s`. A file is its path and its place, as in `Naruto - 25 > 1x25`.
+    async fn library_with_series(title: &str, files: &[&str]) -> Library {
+        let lib = library_with(tv).await;
+        lib.add_series("s", title, files).await;
+        lib
+    }
+
+    impl Library {
+        async fn add_series(&self, id: &str, title: &str, files: &[&str]) {
+            let pool = &self.metadata.pool;
+            sqlx::query("INSERT INTO movie (id, title, kind, created_at, updated_at) VALUES (?1, ?2, 'series', ?1, '')")
+                .bind(id).bind(title).execute(pool).await.unwrap();
+            for file in files {
+                let (path, place) = file.split_once(" > ").unwrap();
+                let (season, episode) = place.split_once('x').unwrap();
+                let (episode, end) = episode.split_once('-').unwrap_or((episode, ""));
+                sqlx::query(
+                    "INSERT INTO media_file (id, movie_id, library_folder_id, rel_path, file_name, file_size, modified_at,
+                        season, episode, episode_end) VALUES (?1, ?2, 'f', ?1 || '.mkv', 'hidden-name.mkv', 1, '', ?3, ?4, ?5)",
+                )
+                .bind(path)
+                .bind(id)
+                .bind(season.parse::<i64>().ok())
+                .bind(episode.parse::<i64>().ok())
+                .bind(end.parse::<i64>().ok())
+                .execute(pool)
+                .await
+                .unwrap();
+            }
+        }
+
+        /// The place of every file and the title TMDB has for it, by path.
+        async fn places(&self) -> Vec<String> {
+            sqlx::query_scalar(
+                "SELECT f.season || 'x' || f.episode || coalesce('-' || f.episode_end, '') || coalesce(' ' || e.title, '')
+                 FROM media_file f LEFT JOIN episode e
+                    ON e.movie_id = f.movie_id AND e.season = f.season AND e.number = f.episode
+                 WHERE f.episode IS NOT NULL ORDER BY f.rel_path",
+            )
+            .fetch_all(&self.metadata.pool)
+            .await
+            .unwrap()
+        }
+
+        fn asked(&self, what: &str) -> usize {
+            self.server
+                .requests()
+                .iter()
+                .filter(|r| r.contains(what))
+                .count()
+        }
+    }
+
     #[tokio::test]
-    async fn series_is_not_looked_up_as_a_film() {
-        let lib = library().await;
-        lib.add("1", "Dune", Some(2021)).await;
-        lib.run("UPDATE movie SET kind = 'series'").await;
+    async fn series_gets_details_and_episode_titles() {
+        let lib = library_with_series(
+            "Naruto",
+            &[
+                "Naruto S01E02 > 1x2",
+                "Naruto S01E99 > 1x99",
+                "Naruto NCOP > x",
+            ],
+        )
+        .await;
+        assert_eq!(lib.run_queue().await, ["0/1", "s", "1/1"]);
+        let series = lib.film("s").await;
+        assert_eq!(
+            (&*series.title, series.release_year, series.directors),
+            ("Series 10", Some(2002), vec!["Masashi".into()])
+        );
+        assert_eq!(
+            (&*series.match_state, series.tmdb_id.as_deref()),
+            ("matched", Some("10"))
+        );
+        assert_eq!(series.episodes[0].synopsis.as_deref(), Some("Something."));
+        assert_eq!(lib.places().await, ["1x2 Title 10 1x2", "1x99"]);
+        // Only seasons with a file, and never as a film.
+        assert_eq!((lib.asked("/season/"), lib.asked("/season/1")), (1, 1));
+        assert_eq!(lib.asked("/movie"), 0);
+        // What TMDB does not have is not asked for again.
+        assert!(lib.run_queue().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn japanese_title_matches_by_another_title() {
+        let lib = library_with_series("Kyojin", &["Kyojin S01E01 > 1x1"]).await;
         lib.run_queue().await;
-        assert_eq!(lib.film("1").await.match_state, "pending");
+        assert_eq!(lib.film("s").await.tmdb_id.as_deref(), Some("10"));
+        for (title, expected) in [
+            // Two have this other title.
+            ("Twice", "needs_review"),
+            // Only the first three are looked at.
+            ("Fourth", "needs_review"),
+            ("Nothing", "not_found"),
+        ] {
+            let lib = library_with_series(title, &["A S01E01 > 1x1"]).await;
+            lib.run_queue().await;
+            assert_eq!(lib.film("s").await.match_state, expected, "{title}");
+            assert!(lib.asked("alternative_titles") <= 3);
+        }
+    }
+
+    #[tokio::test]
+    async fn number_without_season_counts_on() {
+        let lib = library_with_series(
+            "Naruto",
+            &[
+                "Naruto - 24 > 1x24",
+                "Naruto - 25 > 1x25",
+                "Naruto - 27-28 > 1x27-28",
+                "Naruto - 99 > 1x99",
+            ],
+        )
+        .await;
+        let expected = [
+            "1x24 Title 10 1x24",
+            "2x1 Title 10 2x1",
+            "2x3-4 Title 10 2x3",
+            "1x99",
+        ];
+        // The second time, the files are in their new place already.
+        for _ in 0..2 {
+            lib.metadata.look_up("s").await.unwrap();
+            assert_eq!(lib.places().await, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn number_that_fits_nowhere_stays() {
+        // The file had a season in its name before, or the user has more than TMDB knows.
+        let lib = library_with_series("Naruto", &["Naruto - 99 > 2x99"]).await;
+        lib.run_queue().await;
+        assert_eq!(lib.places().await, ["2x99"]);
+    }
+
+    #[tokio::test]
+    async fn season_that_continues_its_numbers() {
+        let lib = library_with_series("Long", &["Long - 61 > 1x61", "Long - 62 > 1x62"]).await;
+        lib.run_queue().await;
+        assert_eq!(
+            lib.places().await,
+            ["1x61 Title 20 1x61", "2x62 Title 20 2x62"]
+        );
+    }
+
+    #[tokio::test]
+    async fn named_season_is_never_changed() {
+        let lib = library_with_series(
+            "Naruto",
+            &["Naruto S01E25 > 1x25", "Naruto\\Season 3\\05 > 3x5"],
+        )
+        .await;
+        lib.run_queue().await;
+        assert_eq!(lib.places().await, ["1x25", "3x5"]);
+        // TMDB says there is no season 3, so it is not asked for.
+        assert_eq!(lib.asked("/season/3"), 0);
+        assert_eq!(lib.film("s").await.match_state, "matched");
+    }
+
+    #[tokio::test]
+    async fn locked_file_is_never_changed() {
+        let lib = library_with_series("Naruto", &["Naruto - 25 > 1x25", "Naruto - 26 > 2x3"]).await;
+        lib.run("UPDATE media_file SET placement_locked = 1").await;
+        lib.run_queue().await;
+        assert_eq!(lib.places().await, ["1x25", "2x3 Title 10 2x3"]);
+    }
+
+    #[tokio::test]
+    async fn another_series_counts_from_the_file_name_again() {
+        let lib =
+            library_with_series("Naruto", &["Naruto - 25 > 1x25", "Naruto - 99 > 1x99"]).await;
+        lib.run_queue().await;
+        assert_eq!(lib.places().await[0], "2x1 Title 10 2x1");
+        lib.metadata.apply("s", "20").await.unwrap();
+        assert_eq!(lib.places().await, ["1x25 Title 20 1x25", "1x99"]);
+        lib.metadata.apply("s", "10").await.unwrap();
+        lib.metadata.apply("s", "30").await.unwrap();
+        assert_eq!(lib.places().await, ["1x25 Title 30 1x25", "1x99"]);
+    }
+
+    #[tokio::test]
+    async fn failed_request_saves_nothing_of_a_series() {
+        let lib = library_with(|path| {
+            if path.contains("/season/2") {
+                return (500, "", vec![]);
+            }
+            tv(path)
+        })
+        .await;
+        lib.add_series("s", "Naruto", &["Naruto - 01 > 1x1", "Naruto - 25 > 1x25"])
+            .await;
+        lib.run_queue().await;
+        let series = lib.film("s").await;
+        assert_eq!(
+            (&*series.title, &*series.match_state),
+            ("Naruto", "pending")
+        );
+        assert_eq!(lib.places().await, ["1x1", "1x25"]);
+    }
+
+    #[tokio::test]
+    async fn series_that_turn_out_the_same_share_their_episodes() {
+        let lib = library_with_series("Naruto", &["A S01E01 > 1x1"]).await;
+        lib.add_series("t", "Kyojin", &["B S02E01 > 2x1"]).await;
+        lib.run_queue().await;
+        assert_eq!(lib.places().await, ["1x1 Title 10 1x1", "2x1 Title 10 2x1"]);
+        assert_eq!(lib.film("t").await.files.len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn file_that_comes_during_the_lookup_is_asked_for_later() {
+        let pool = std::sync::Arc::new(std::sync::OnceLock::<SqlitePool>::new());
+        let shared = pool.clone();
+        let lib = library_with(move |path| {
+            if path.contains("/season/1") {
+                let add = sqlx::raw_sql(
+                    "INSERT OR IGNORE INTO media_file (id, movie_id, library_folder_id, rel_path, file_name, file_size,
+                        modified_at, season, episode) VALUES ('new', 's', 'f', 'Naruto S02E01.mkv', '', 1, '', 2, 1)",
+                )
+                .execute(shared.get().unwrap());
+                let runtime = tokio::runtime::Handle::current();
+                tokio::task::block_in_place(|| runtime.block_on(add)).unwrap();
+            }
+            tv(path)
+        })
+        .await;
+        pool.set(lib.metadata.pool.clone()).unwrap();
+        lib.add_series("s", "Naruto", &["Naruto S01E01 > 1x1"])
+            .await;
+        lib.run_queue().await;
+        assert_eq!(lib.film("s").await.match_state, "pending");
+        lib.run_queue().await;
+        assert_eq!(lib.film("s").await.match_state, "matched");
+        assert_eq!(lib.places().await, ["1x1 Title 10 1x1", "2x1 Title 10 2x1"]);
+    }
+
+    #[tokio::test]
+    async fn series_lookup_sends_no_file_names() {
+        let lib = library_with_series(
+            "Naruto",
+            &[
+                "Secret Batch\\Naruto - 25 > 1x25",
+                "Secret Batch\\Naruto - 01 > 1x1",
+            ],
+        )
+        .await;
+        lib.run_queue().await;
+        assert_eq!(lib.film("s").await.match_state, "matched");
+        for request in lib.server.requests() {
+            let request = request.to_lowercase();
+            for private in ["secret", "batch", "hidden", "mkv"] {
+                assert!(!request.contains(private), "{request}");
+            }
+        }
     }
 
     #[tokio::test]
