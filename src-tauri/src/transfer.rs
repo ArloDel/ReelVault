@@ -224,30 +224,35 @@ pub async fn import(pool: &SqlitePool, artwork: &Artwork, path: &Path) -> AppRes
     let mut unused = Vec::new();
     let mut tx = begin_write(pool).await?;
     for saved in &films {
-        let Some((movie_id, by_name)) = find(&mut tx, saved).await? else {
+        let mut known = Vec::with_capacity(saved.files.len());
+        for file in &saved.files {
+            known.push(KnownFile::find(&mut tx, file).await?);
+        }
+        let title = find(&mut tx, saved, &known).await?;
+        if title.is_none() && known.iter().all(Option::is_none) {
             summary.unmatched += 1;
             continue;
-        };
+        }
         summary.matched += 1;
-        unused.extend(change_film(&mut tx, &movie_id, |film| film.restore(saved)).await?);
-        // Another copy of the film: its best file goes on where the old one stopped.
-        let stand_in: Option<String> = if by_name {
-            sqlx::query_scalar(
-                "SELECT id FROM media_file WHERE movie_id = ?
-                 ORDER BY width * height DESC NULLS LAST, file_name LIMIT 1",
-            )
-            .bind(&movie_id)
-            .fetch_optional(&mut *tx)
-            .await?
-        } else {
-            None
-        };
-        for file in &saved.files {
-            if let Some(progress) = &file.progress {
-                let known = find_file(&mut tx, file).await?.map(|(id, _)| id);
-                if let Some(id) = known.or_else(|| stand_in.clone()) {
-                    progress.restore(&mut tx, &id).await?;
-                }
+        let mut stand_in = None;
+        if let Some((movie_id, by_name)) = title {
+            unused.extend(change_film(&mut tx, &movie_id, |film| film.restore(saved)).await?);
+            // Another copy of the film: its best file goes on where the old one stopped.
+            if by_name {
+                stand_in = sqlx::query_scalar(
+                    "SELECT id FROM media_file WHERE movie_id = ?
+                     ORDER BY width * height DESC NULLS LAST, file_name LIMIT 1",
+                )
+                .bind(&movie_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+            }
+        }
+        for (file, known) in saved.files.iter().zip(known) {
+            if let Some(progress) = &file.progress
+                && let Some(id) = known.map(|file| file.id).or_else(|| stand_in.clone())
+            {
+                progress.restore(&mut tx, &id).await?;
             }
         }
     }
@@ -258,12 +263,16 @@ pub async fn import(pool: &SqlitePool, artwork: &Artwork, path: &Path) -> AppRes
     Ok(summary)
 }
 
-/// The film an export talks about, and whether only its name gave it away.
-async fn find(conn: &mut SqliteConnection, saved: &SavedFilm) -> AppResult<Option<(String, bool)>> {
-    for file in &saved.files {
-        if let Some((_, movie_id)) = find_file(conn, file).await? {
-            return Ok(Some((movie_id, false)));
-        }
+/// The title an export talks about, and whether only its name gave it away. None as well when its
+/// files are here as something else: a film of an old export can be an episode by now.
+async fn find(
+    conn: &mut SqliteConnection,
+    saved: &SavedFilm,
+    known: &[Option<KnownFile>],
+) -> AppResult<Option<(String, bool)>> {
+    let same_kind = known.iter().flatten().find(|file| file.kind == saved.kind);
+    if let Some(file) = same_kind {
+        return Ok(Some((file.movie_id.clone(), false)));
     }
     let Some(year) = saved.release_year else {
         return Ok(None);
@@ -279,17 +288,24 @@ async fn find(conn: &mut SqliteConnection, saved: &SavedFilm) -> AppResult<Optio
     Ok(None)
 }
 
-/// Ids of a file with this content and of its film.
-async fn find_file(
-    conn: &mut SqliteConnection,
-    file: &SavedFile,
-) -> AppResult<Option<(String, String)>> {
-    Ok(sqlx::query_as(
-        "SELECT id, movie_id FROM media_file WHERE fingerprint = ? ORDER BY status = 'available' DESC LIMIT 1",
-    )
-    .bind(&file.fingerprint)
-    .fetch_optional(conn)
-    .await?)
+/// A file here with the same content as one in the export.
+#[derive(sqlx::FromRow)]
+struct KnownFile {
+    id: String,
+    movie_id: String,
+    kind: Kind,
+}
+
+impl KnownFile {
+    async fn find(conn: &mut SqliteConnection, file: &SavedFile) -> AppResult<Option<Self>> {
+        Ok(sqlx::query_as(
+            "SELECT f.id, f.movie_id, m.kind FROM media_file f JOIN movie m ON m.id = f.movie_id
+             WHERE f.fingerprint = ? ORDER BY f.status = 'available' DESC LIMIT 1",
+        )
+        .bind(&file.fingerprint)
+        .fetch_optional(conn)
+        .await?)
+    }
 }
 
 /// Reads an export and checks all of it, before anything changes.
@@ -704,6 +720,33 @@ mod tests {
         let content = serde_json::to_vec(&export).unwrap();
         let error = library.import(&content).await.unwrap_err();
         assert_eq!(error.code(), "INVALID_IMPORT");
+    }
+
+    #[tokio::test]
+    async fn old_export_of_episode_films_restores_progress_only() {
+        let old = scanned(&SAMUDRA).await;
+        watch(&old, 2).await;
+        let mut export = old.export().await;
+        // Before ReelVault knew series, every episode was a film.
+        let series = export["films"][0].clone();
+        let films = series["files"].as_array().unwrap().iter().map(|file| {
+            let mut film = series.clone();
+            film.as_object_mut().unwrap().remove("kind");
+            film["title"] = json!(format!("Samudra - 0{}", file["episode"]));
+            film["synopsis"] = json!("Only this one.");
+            film["favoritedAt"] = json!("2026-01-01T00:00:00.000Z");
+            film["files"] =
+                json!([{ "fingerprint": file["fingerprint"], "progress": file["progress"] }]);
+            film
+        });
+        export["films"] = films.collect();
+        export["version"] = json!(1);
+
+        let new = scanned(&SAMUDRA).await;
+        let content = serde_json::to_vec(&export).unwrap();
+        assert_eq!(new.import(&content).await.unwrap().matched, 3);
+        assert_eq!(state(&new).await, ["Samudra series 1x1:100 1x2:200 1x3"]);
+        assert_eq!(new.text("SELECT synopsis FROM movie").await, None);
     }
 
     #[tokio::test]
