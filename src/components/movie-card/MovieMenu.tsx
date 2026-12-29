@@ -15,7 +15,7 @@ import {
 } from "@/lib/api";
 import { t } from "@/lib/i18n";
 
-const item =
+export const menuItemClass =
   "flex cursor-default items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm outline-none select-none data-disabled:opacity-50 data-highlighted:bg-accent data-highlighted:text-accent-foreground [&_svg]:size-4 [&_svg]:text-muted-foreground";
 
 /** What can be done with a film, on right click, the menu key or Shift+F10. `children` is what opens it. */
@@ -43,21 +43,21 @@ export function MovieMenu({
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="z-50 outline-none">
           <ContextMenu.Popup className="min-w-52 rounded-lg border bg-popover p-1 text-popover-foreground shadow-xl outline-none">
-            <ContextMenu.Item className={item} onClick={() => action.mutate(() => setFavorite(id, !favorite))}>
+            <ContextMenu.Item className={menuItemClass} onClick={() => action.mutate(() => setFavorite(id, !favorite))}>
               <Heart aria-hidden />
               {t(favorite ? "movie.unfavorite" : "movie.favorite")}
             </ContextMenu.Item>
-            <ContextMenu.Item className={item} onClick={() => action.mutate(() => setWatchlist(id, !inWatchlist))}>
+            <ContextMenu.Item className={menuItemClass} onClick={() => action.mutate(() => setWatchlist(id, !inWatchlist))}>
               <Bookmark aria-hidden />
               {t(inWatchlist ? "movie.unwatchlist" : "movie.watchlist")}
             </ContextMenu.Item>
             <ContextMenu.Separator className="-mx-1 my-1 h-px bg-border" />
-            <ContextMenu.Item className={item} onClick={() => (edit.current = true)}>
+            <ContextMenu.Item className={menuItemClass} onClick={() => (edit.current = true)}>
               <Pencil aria-hidden />
               {t("edit.heading")}
             </ContextMenu.Item>
             <ContextMenu.Item
-              className={item}
+              className={menuItemClass}
               disabled={scan.running}
               onClick={() =>
                 action.mutate(async () => {
@@ -70,7 +70,7 @@ export function MovieMenu({
               {t("movie.rescan")}
             </ContextMenu.Item>
             <ContextMenu.Item
-              className={item}
+              className={menuItemClass}
               onClick={() =>
                 action.mutate(async () => {
                   await hideMovie(id);

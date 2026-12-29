@@ -8,6 +8,7 @@ import type { MovieDetail } from "@/lib/api";
 import { formatClock } from "@/lib/format";
 import { errorText, t } from "@/lib/i18n";
 import { fileToPlay, useOpenPlayer } from "@/lib/playQueue";
+import { SeriesDetail } from "@/pages/series/SeriesDetail";
 import { DetailHead } from "./DetailHead";
 import { FileList } from "./FileList";
 
@@ -27,7 +28,12 @@ export function MovieDetailPage() {
         <ArrowLeft aria-hidden />
         {t("common.back")}
       </Button>
-      {movie.data && <Detail key={movie.data.id} movie={movie.data} />}
+      {movie.data &&
+        (movie.data.kind === "series" ? (
+          <SeriesDetail key={movie.data.id} series={movie.data} />
+        ) : (
+          <FilmDetail key={movie.data.id} movie={movie.data} />
+        ))}
       {movie.isError && (
         <ErrorState title={t("detail.loadFailed")} description={errorText(movie.error)}>
           <Button variant="outline" onClick={() => void movie.refetch()}>
@@ -39,7 +45,7 @@ export function MovieDetailPage() {
   );
 }
 
-function Detail({ movie }: { movie: MovieDetail }) {
+function FilmDetail({ movie }: { movie: MovieDetail }) {
   const [picked, setPicked] = useState<string>();
   const file = movie.files.find((f) => f.id === picked) ?? fileToPlay(movie.files);
   const openPlayer = useOpenPlayer();
