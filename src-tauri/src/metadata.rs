@@ -480,13 +480,16 @@ impl EpisodeFile {
     }
 }
 
+/// Season, first number and last number.
+type Place = (i64, i64, Option<i64>);
+
 /// What TMDB says about the episodes of a series.
 struct Numbering {
     /// The files it is about, as they were.
     files: Vec<EpisodeFile>,
     seasons: BTreeMap<i64, Vec<ProviderEpisode>>,
-    /// Files to move: season, first and last number.
-    places: Vec<(String, (i64, i64, Option<i64>))>,
+    /// Files to move.
+    places: Vec<(String, Place)>,
 }
 
 impl Numbering {
