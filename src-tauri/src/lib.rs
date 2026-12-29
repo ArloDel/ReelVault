@@ -11,6 +11,7 @@ pub mod metadata;
 pub mod movies;
 pub mod playback;
 pub mod scanner;
+pub mod series;
 pub mod settings;
 pub mod storage;
 pub mod tmdb;
