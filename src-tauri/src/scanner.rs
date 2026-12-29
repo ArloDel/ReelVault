@@ -857,7 +857,7 @@ async fn find_or_add_movie(
     add_title(conn, "movie", &name.title, name.year, runtime).await
 }
 
-async fn add_title(
+pub(crate) async fn add_title(
     conn: &mut SqliteConnection,
     kind: &str,
     title: &str,
@@ -1571,7 +1571,7 @@ pub(crate) mod tests {
     }
 
     /// Every file as `Title (year) S1 E2 < rel_path`, sorted by path. A film shows as `film Title`.
-    async fn placed(lib: &Library) -> Vec<String> {
+    pub(crate) async fn placed(lib: &Library) -> Vec<String> {
         sqlx::query_scalar(
             "SELECT iif(m.kind = 'movie', 'film ', '') || m.title || coalesce(' (' || m.release_year || ')', '')
                 || coalesce(' S' || f.season, '') || coalesce(' E' || f.episode, '')
@@ -1583,7 +1583,7 @@ pub(crate) mod tests {
         .unwrap()
     }
 
-    async fn change(lib: &Library, sql: &'static str) {
+    pub(crate) async fn change(lib: &Library, sql: &'static str) {
         sqlx::raw_sql(sql).execute(&lib.ctx.pool).await.unwrap();
     }
 
