@@ -151,6 +151,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn films_from_before_series_stay_films() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("reelvault.db");
+        let (pool, _) = open_outdated(&path).await;
+        for sql in [FOLDER, MOVIE] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        add_file(&pool, "a", "m", "Dune.mkv").await.unwrap();
+        pool.close().await;
+
+        let pool = open(&path).await.unwrap();
+        let film: (String, Option<i64>, Option<i64>, bool) = sqlx::query_as(
+            "SELECT m.kind, f.season, f.episode, f.placement_locked
+             FROM movie m JOIN media_file f ON f.movie_id = m.id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(film, ("movie".into(), None, None, false));
+    }
+
+    #[tokio::test]
     async fn movie_search_index_ignores_accents() {
         let pool = test_pool().await;
         sqlx::query("INSERT INTO movie_fts (movie_id, title, directors) VALUES ('m', 'Amélie', 'Jean-Pierre Jeunet')")
