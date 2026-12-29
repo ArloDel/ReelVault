@@ -5,7 +5,7 @@ use sqlx::SqlitePool;
 use crate::{
     error::{AppError, AppResult},
     library::text,
-    series::{Episode, episodes, next_up},
+    series::{Episode, EpisodeNumber, episodes, next_up},
     volume::{Volumes, resolve},
 };
 
@@ -103,15 +103,6 @@ pub struct MovieCard {
     /// `None` for a film, and for a series with nothing but extras.
     #[sqlx(skip)]
     pub next_episode: Option<EpisodeNumber>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct EpisodeNumber {
-    pub season: i64,
-    pub number: i64,
-    /// The last one, when a file holds more than one.
-    pub number_end: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -271,14 +262,7 @@ impl MovieCard {
         if let Some(next) = next_up(episodes).map(|index| &episodes[index]) {
             self.position_sec = next.position_sec;
             self.duration_sec = next.duration_sec;
-            self.next_episode =
-                next.season
-                    .zip(next.number)
-                    .map(|(season, number)| EpisodeNumber {
-                        season,
-                        number,
-                        number_end: next.number_end,
-                    });
+            self.next_episode = next.place();
         }
     }
 }

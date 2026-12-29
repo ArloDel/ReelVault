@@ -31,7 +31,26 @@ pub struct Episode {
     pub last_watched_at: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodeNumber {
+    /// 0 holds the specials.
+    pub season: i64,
+    pub number: i64,
+    /// The last one, when a file holds more than one.
+    pub number_end: Option<i64>,
+}
+
 impl Episode {
+    /// `None` for an extra.
+    pub fn place(&self) -> Option<EpisodeNumber> {
+        Some(EpisodeNumber {
+            season: self.season?,
+            number: self.number?,
+            number_end: self.number_end,
+        })
+    }
+
     /// Neither a special nor an extra.
     pub fn is_regular(&self) -> bool {
         self.season >= Some(1) && self.number.is_some()
