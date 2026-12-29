@@ -95,6 +95,7 @@ pub fn run() {
             playback::commands::save_watch_progress,
             playback::commands::end_playback,
             playback::commands::reset_progress,
+            playback::commands::set_watched,
             playback::commands::get_continue_watching,
             settings::commands::get_settings,
             settings::commands::update_setting,

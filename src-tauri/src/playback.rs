@@ -69,6 +69,24 @@ pub async fn reset_progress(pool: &SqlitePool, media_id: &str) -> AppResult<()> 
     Ok(())
 }
 
+/// Marks files as watched to the end, or as never played.
+pub async fn set_watched(pool: &SqlitePool, media_ids: &[String], watched: bool) -> AppResult<()> {
+    let query = if watched {
+        "INSERT INTO watch_progress (media_file_id, position_sec, duration_sec, completed, last_watched_at)
+         SELECT f.id, coalesce(p.duration_sec, f.duration, 0), coalesce(p.duration_sec, f.duration), 1, ?2
+         FROM media_file f LEFT JOIN watch_progress p ON p.media_file_id = f.id
+         WHERE f.id IN (SELECT value FROM json_each(?1))
+         ON CONFLICT (media_file_id) DO UPDATE SET position_sec = excluded.position_sec,
+            duration_sec = excluded.duration_sec, completed = 1, last_watched_at = excluded.last_watched_at"
+    } else {
+        "DELETE FROM watch_progress WHERE media_file_id IN (SELECT value FROM json_each(?1))"
+    };
+    let query = sqlx::query(query).bind(Json(media_ids));
+    let query = if watched { query.bind(now()) } else { query };
+    query.execute(pool).await?;
+    Ok(())
+}
+
 /// What the player needs to open a film.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -271,6 +289,15 @@ pub mod commands {
     #[tauri::command]
     pub async fn reset_progress(pool: State<'_, SqlitePool>, media_id: String) -> AppResult<()> {
         super::reset_progress(&pool, &media_id).await
+    }
+
+    #[tauri::command]
+    pub async fn set_watched(
+        pool: State<'_, SqlitePool>,
+        media_ids: Vec<String>,
+        watched: bool,
+    ) -> AppResult<()> {
+        super::set_watched(&pool, &media_ids, watched).await
     }
 
     #[tauri::command]
@@ -797,6 +824,54 @@ mod tests {
         save(&lib, &stored("S01E02"), 30, None).await;
         save(&lib, &stored("S01E01"), 29, None).await;
         assert_eq!(started(&lib).await, ["Naruto 1x2"]);
+    }
+
+    #[tokio::test]
+    async fn set_watched_marks_and_forgets() {
+        let lib = library_with(&["A.mkv", "B.mkv", "C.mkv", "D.mkv"]).await;
+        save(&lib, "B.mkv", 60, Some(7300)).await;
+        save(&lib, "C.mkv", 60, None).await;
+        change(
+            &lib,
+            "UPDATE media_file SET duration = NULL WHERE rel_path = 'D.mkv'",
+        )
+        .await;
+        let mut ids = vec!["unknown".to_owned()];
+        for file in ["A.mkv", "B.mkv", "D.mkv"] {
+            ids.push(id_of(&lib, file).await);
+        }
+        set_watched(&lib.ctx.pool, &ids, true).await.unwrap();
+        assert_eq!(
+            progress(&lib, "A.mkv").await,
+            Some((7200, Some(7200), true))
+        );
+        assert_eq!(
+            progress(&lib, "B.mkv").await,
+            Some((7300, Some(7300), true))
+        );
+        assert_eq!(progress(&lib, "C.mkv").await, Some((60, Some(7200), false)));
+        assert_eq!(progress(&lib, "D.mkv").await, Some((0, None, true)));
+
+        set_watched(&lib.ctx.pool, &ids, false).await.unwrap();
+        for file in ["A.mkv", "B.mkv", "D.mkv"] {
+            assert_eq!(progress(&lib, file).await, None);
+        }
+        assert!(progress(&lib, "C.mkv").await.is_some());
+    }
+
+    #[tokio::test]
+    async fn marking_twelve_leads_to_thirteen() {
+        let files: Vec<_> = (1..=14)
+            .map(|n| format!("Naruto/Naruto S01E{n:02}.mkv"))
+            .collect();
+        let lib = library_with(&files.iter().map(|file| &**file).collect::<Vec<_>>()).await;
+        let mut ids = vec![];
+        for n in 1..=12 {
+            ids.push(id_of(&lib, &stored(&format!("S01E{n:02}"))).await);
+        }
+        set_watched(&lib.ctx.pool, &ids, true).await.unwrap();
+        assert_eq!(code(&open(&lib, None, true).await.unwrap()), "S01E13");
+        assert_eq!(started(&lib).await, ["Naruto 1x13"]);
     }
 
     #[tokio::test]
