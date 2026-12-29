@@ -2,7 +2,7 @@ import { Bookmark, Film, Heart, History, Tv } from "lucide-react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { StartupGate } from "@/components/layout/StartupGate";
-import { GenresPage } from "@/pages/genres/GenresPage";
+import { GenrePage, GenresPage } from "@/pages/genres/GenresPage";
 import { HomePage } from "@/pages/home/HomePage";
 import { LibraryPage } from "@/pages/library/LibraryPage";
 import { MovieDetailPage } from "@/pages/movie-detail/MovieDetailPage";
@@ -54,6 +54,7 @@ export default function App() {
             />
             <Route path="series/:movieId" element={<MovieDetailPage />} />
             <Route path="genres" element={<GenresPage />} />
+            <Route path="genres/:genreId" element={<GenrePage />} />
             <Route
               path="watchlist"
               element={

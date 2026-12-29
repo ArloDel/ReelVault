@@ -89,7 +89,7 @@ function Dashboard({
             {genres.map((genre) => (
               <Link
                 key={genre.id}
-                to={`/movies?genre=${encodeURIComponent(genre.id)}`}
+                to={`/genres/${encodeURIComponent(genre.id)}`}
                 className="flex h-24 flex-col justify-between rounded-lg bg-card p-4 outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring"
               >
                 <span className="truncate text-xl font-medium tracking-tight">{genre.name}</span>

@@ -1,12 +1,13 @@
 import { Clapperboard } from "lucide-react";
-import { Link } from "react-router";
+import { Link, useParams } from "react-router";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
 import { Button } from "@/components/ui/button";
 import { useGenres } from "@/hooks/useMovies";
 import { errorText, t } from "@/lib/i18n";
+import { MoviesPage } from "@/pages/movies/MoviesPage";
 
-/** Every genre in the library. Each one opens the films page with that genre picked. */
+/** Every genre in the library. Each one opens its own list. */
 export function GenresPage() {
   const genres = useGenres();
   return (
@@ -26,7 +27,7 @@ export function GenresPage() {
         {genres.data?.map((genre) => (
           <li key={genre.id} className="border-b">
             <Link
-              to={`/movies?genre=${encodeURIComponent(genre.id)}`}
+              to={`/genres/${encodeURIComponent(genre.id)}`}
               className="flex items-baseline justify-between gap-4 rounded-md px-2 py-4 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
             >
               <span className="text-xl font-medium tracking-tight">{genre.name}</span>
@@ -38,5 +39,22 @@ export function GenresPage() {
         ))}
       </ul>
     </>
+  );
+}
+
+/** The films and series of one genre. */
+export function GenrePage() {
+  const { genreId = "" } = useParams();
+  const genre = useGenres().data?.find(({ id }) => id === genreId);
+  return (
+    <MoviesPage
+      key={genreId}
+      // A name has no text of its own, so it shows as it is.
+      title={genre?.name ?? ""}
+      base={{ genreIds: [genreId] }}
+      icon={Clapperboard}
+      emptyTitle="genre.empty"
+      emptyText="genre.emptyHint"
+    />
   );
 }

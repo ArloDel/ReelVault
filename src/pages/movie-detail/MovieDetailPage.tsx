@@ -89,7 +89,7 @@ function Detail({ movie }: { movie: MovieDetail }) {
               {movie.genres.map((genre) => (
                 <li key={genre.id}>
                   <Link
-                    to={`/movies?genre=${encodeURIComponent(genre.id)}`}
+                    to={`/genres/${encodeURIComponent(genre.id)}`}
                     className="rounded-sm underline decoration-muted-foreground/50 underline-offset-4 outline-none hover:decoration-current focus-visible:ring-3 focus-visible:ring-ring"
                   >
                     {genre.name}
