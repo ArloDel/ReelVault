@@ -1,6 +1,10 @@
 //! Tells episodes from films by their file names, a whole library folder at a time.
 
-use std::{collections::HashMap, path::Path, sync::LazyLock};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::LazyLock,
+};
 
 use regex::{Captures, Regex};
 
@@ -15,19 +19,38 @@ static SEASON_EPISODE: LazyLock<Regex> = LazyLock::new(|| {
 /// `1x02`.
 static CROSS: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(?i)\b(?<season>\d{1,2})x(?<number>\d{2,3})\b"));
-/// `Naruto - 01`, the way anime is named.
+/// `Naruto - 01`, the way anime is named. Clear only behind the name of a group.
 static DASH: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"(?i)\s-\s(?<number>\d{1,4})(?:-(?<end>\d{1,4}))?(?:v\d)?(?:[\s\[(]|$)")
 });
+/// `Judul Episode 05`, `Judul Ep 05`, `Judul E05`.
+static WORD: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)\b(?:(?:episode|eps?)[ .-]*|e)(?<number>\d{1,4})(?:-(?<end>\d{1,4}))?(?:v\d)?\b")
+});
+/// `Judul [05]`.
+static BRACKETS: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\[(?<number>\d{1,4})(?:v\d)?\]"));
+/// `Judul 05` or `05`, with nothing but brackets behind it.
+static LAST: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)(?:^|[\s.])(?<number>\d{1,4})(?:v\d)?(?:\s*[\[(][^\])]*[\])]?)*[\s.-]*$")
+});
+/// `05 Nama`. Folders with a ranking of films look the same, so only folders of a season count.
+static FIRST: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(?i)^\s*(?<number>\d{1,4})(?:v\d)?[\s.-]+\S"));
 /// A folder that holds one season and does not name the series.
 static SEASON_FOLDER: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"(?i)^(?:season|musim|s)[ ._-]*(\d{1,2})$"));
+    LazyLock::new(|| regex(r"(?i)^(?:season|musim|s)[ .-]*(\d{1,2})$"));
+/// What a folder with a whole season adds to the title: `Batch`, `01-24`.
+static BATCH: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(?i)[(\[]?\b(?:batch|\d{2,4}\s*[-~]\s*\d{2,4})\b[)\]]?"));
 /// The season at the end of a title: `Judul S2`, `Judul Season 2`, `Judul 2nd Season`.
 static SEASON_TAIL: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         r"(?i)^(?<title>.+?)[ -]+(?:(?:s|(?:season|musim) )(?<season>\d{1,2})|(?<nth>\d{1,2})(?:st|nd|rd|th) season|ova|oad|specials?|spesial)$",
     )
 });
+
+/// How many episodes it takes to trust a vague name.
+const ENOUGH: usize = 3;
 
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("pattern is valid")
@@ -49,10 +72,126 @@ pub struct EpisodeName {
 
 /// The files that are episodes. Any other file is a film.
 pub fn read_episodes(rel_paths: &[String]) -> HashMap<String, EpisodeName> {
-    rel_paths
+    let files: Vec<File> = rel_paths
         .iter()
-        .filter_map(|path| Some((path.clone(), read(path)?)))
-        .collect()
+        .filter_map(|path| File::new(path))
+        .collect();
+    let mut found = HashMap::new();
+    // Every way to read a vague name, and the episodes that each way gives.
+    let mut vague = Vec::new();
+    let mut groups = HashMap::<_, HashSet<_>>::new();
+    for file in &files {
+        if let Some(episode) = file.clear() {
+            found.insert(file.path.to_owned(), episode);
+            continue;
+        }
+        for (kind, episode) in file.vague(file.folder.only_season) {
+            let group = (file.dir(), normalize_title(&episode.title), kind);
+            groups
+                .entry(group.clone())
+                .or_default()
+                .insert((episode.season, episode.episode));
+            vague.push((file.path, group, episode));
+        }
+    }
+    for (path, group, episode) in vague {
+        if groups[&group].len() >= ENOUGH {
+            found.entry(path.to_owned()).or_insert(episode);
+        }
+    }
+    found
+}
+
+/// Reads a file that is known to be an episode, so a vague name is enough.
+pub fn read_known(rel_path: &str) -> Option<EpisodeName> {
+    let file = File::new(rel_path)?;
+    file.clear()
+        .or_else(|| Some(file.vague(true).into_iter().next()?.1))
+}
+
+struct File<'a> {
+    path: &'a str,
+    /// Without the group in front.
+    name: String,
+    has_group: bool,
+    folder: Folder,
+}
+
+impl<'a> File<'a> {
+    fn new(path: &'a str) -> Option<Self> {
+        let stem = Path::new(path).file_stem()?.to_str()?.replace('_', " ");
+        Some(Self {
+            path,
+            name: without_prefix(&stem).to_owned(),
+            has_group: stem.trim_start().starts_with('['),
+            folder: Folder::of(Path::new(path)),
+        })
+    }
+
+    fn dir(&self) -> Option<&'a Path> {
+        Path::new(self.path).parent()
+    }
+
+    /// What follows a tag describes the release, and its numbers count nothing.
+    fn front(&self) -> &str {
+        let end = TAG
+            .find(&self.name)
+            .map_or(self.name.len(), |tag| tag.start());
+        &self.name[..end]
+    }
+
+    /// Reads a name that can only be an episode.
+    fn clear(&self) -> Option<EpisodeName> {
+        let bare = TAG.replace_all(&self.name, " ");
+        [self.front(), &*bare].into_iter().find_map(|name| {
+            let mark = [&SEASON_EPISODE, &CROSS]
+                .into_iter()
+                .find_map(|pattern| Mark::find(pattern, name))
+                .or_else(|| {
+                    Mark::find(&DASH, name).filter(|mark| self.has_group && !mark.is_year())
+                })?;
+            self.episode(&name[..mark.start], None, mark)
+        })
+    }
+
+    /// Reads a name that could be a film too, best guess first. Files only support each other when
+    /// what comes with the guess is the same: the year in the name, because films of different
+    /// years are no series, and whether the name has a title, because `86 01` is not episode 86.
+    fn vague(&self, number_first: bool) -> Vec<((Option<i32>, bool), EpisodeName)> {
+        let name = self.front();
+        let year = title(&self.name).and_then(|(_, year)| year);
+        let first = [(&FIRST, None)].into_iter().filter(|_| number_first);
+        let rest = [&WORD, &DASH, &BRACKETS, &LAST].map(|pattern| (pattern, year));
+        first
+            .chain(rest)
+            .filter_map(|(pattern, year)| {
+                let mark = Mark::find(pattern, name).filter(|mark| !mark.is_year())?;
+                let before = &name[..mark.start];
+                let has_title = title(before).is_some();
+                Some(((year, has_title), self.episode(before, year, mark)?))
+            })
+            .collect()
+    }
+
+    /// `before` is what comes before the mark: the title, or nothing when the folder has it.
+    fn episode(&self, before: &str, year: Option<i32>, mark: Mark) -> Option<EpisodeName> {
+        let folder = &self.folder;
+        let (title, year, tail) = match title(before) {
+            Some((title, own)) if mark.season.is_none() => {
+                let (title, season) = split_season(title);
+                (title, own.or(year), season)
+            }
+            Some((title, own)) => (title, own.or(year), None),
+            None => (folder.title.clone()?, folder.year, None),
+        };
+        Some(EpisodeName {
+            season: mark.season.or(tail).or_else(|| folder.season_of(&title)),
+            year,
+            title,
+            episode: Some(mark.number),
+            episode_end: mark.end,
+        })
+    }
 }
 
 /// Where a file name says which episode it is. What comes before `start` is the title.
@@ -63,58 +202,22 @@ struct Mark {
     end: Option<i64>,
 }
 
-fn read(rel_path: &str) -> Option<EpisodeName> {
-    let path = Path::new(rel_path);
-    let stem = path.file_stem()?.to_str()?.replace('_', " ");
-    let name = without_prefix(&stem);
-    // What follows a tag describes the release, and its numbers count nothing.
-    let front = &name[..TAG.find(name).map_or(name.len(), |tag| tag.start())];
-    let has_group = stem.trim_start().starts_with('[');
-    let bare = TAG.replace_all(name, " ");
-    let (name, mark) = [front, &*bare]
-        .into_iter()
-        .find_map(|name| Some((name, find_mark(name, has_group)?)))?;
-
-    let folder = Folder::of(path);
-    let (title, year, tail) = match title(&name[..mark.start]) {
-        Some((title, year)) if mark.season.is_none() => {
-            let (title, season) = split_season(title);
-            (title, year, season)
-        }
-        Some((title, year)) => (title, year, None),
-        None => (folder.title.clone()?, folder.year, None),
-    };
-    Some(EpisodeName {
-        season: mark.season.or(tail).or_else(|| folder.season_of(&title)),
-        year,
-        title,
-        episode: Some(mark.number),
-        episode_end: mark.end,
-    })
-}
-
-fn find_mark(name: &str, has_group: bool) -> Option<Mark> {
-    let number = |found: &Captures, part| found.name(part)?.as_str().parse::<i64>().ok();
-    let mark = |found: Captures| {
-        let first = number(&found, "number")?;
-        Some(Mark {
+impl Mark {
+    fn find(pattern: &Regex, name: &str) -> Option<Self> {
+        let found: Captures = pattern.captures(name)?;
+        let part = |part| found.name(part)?.as_str().parse::<i64>().ok();
+        let number = part("number")?;
+        Some(Self {
             start: found.get(0)?.start(),
-            season: found.name("season").and(number(&found, "season")),
-            number: first,
-            end: found
-                .name("end")
-                .and(number(&found, "end"))
-                .filter(|end| *end > first),
+            season: part("season"),
+            number,
+            end: part("end").filter(|end| *end > number),
         })
-    };
-    let clear = [&SEASON_EPISODE, &CROSS]
-        .into_iter()
-        .find_map(|pattern| mark(pattern.captures(name)?));
-    clear.or_else(|| mark(DASH.captures(name)?).filter(|mark| has_group && !is_year(mark.number)))
-}
+    }
 
-fn is_year(number: i64) -> bool {
-    (1900..2100).contains(&number)
+    fn is_year(&self) -> bool {
+        (1900..2100).contains(&self.number)
+    }
 }
 
 /// Title and year in a part of a name. `None` when there are no letters or digits in it.
@@ -151,26 +254,25 @@ struct Folder {
 
 impl Folder {
     fn of(file: &Path) -> Self {
-        let mut names = file
-            .ancestors()
-            .skip(1)
-            .filter_map(|folder| folder.file_name()?.to_str());
         let mut found = Self::default();
-        let Some(mut name) = names.next() else {
-            return found;
-        };
-        if let Some(season) = SEASON_FOLDER.captures(name) {
-            found.season = season[1].parse().ok();
-            found.only_season = true;
-            let Some(parent) = names.next() else {
-                return found;
+        for folder in file.ancestors().skip(1) {
+            let name = folder.file_name().and_then(|name| name.to_str());
+            let Some((title, year)) = name.and_then(|name| title(&BATCH.replace_all(name, " ")))
+            else {
+                break;
             };
-            name = parent;
-        }
-        if let Some((title, year)) = title(name) {
+            if let Some(season) = SEASON_FOLDER
+                .captures(&title)
+                .filter(|_| !found.only_season)
+            {
+                found.season = season[1].parse().ok();
+                found.only_season = true;
+                continue;
+            }
             let (title, season) = split_season(title);
             found.season = found.season.or(season);
             (found.title, found.year) = (Some(title), year);
+            break;
         }
         found
     }
@@ -180,11 +282,6 @@ impl Folder {
         self.season
             .filter(|_| self.only_season || self.title.as_ref().is_some_and(same))
     }
-}
-
-/// Reads a file that is known to be an episode, so a vague name is enough.
-pub fn read_known(rel_path: &str) -> Option<EpisodeName> {
-    read(rel_path)
 }
 
 #[cfg(test)]
@@ -256,6 +353,127 @@ mod tests {
             ("Judul\\Season 2\\Judul S03E01.mkv", "Judul S3 E1"),
         ] {
             assert_eq!(read(&[file]), [expected], "{file}");
+        }
+    }
+
+    #[test]
+    fn vague_marks_need_three_files() {
+        for form in [
+            "Judul - 0#.mkv",
+            "Judul Episode 0#.mkv",
+            "Judul Ep 0#.mkv",
+            "Judul.Ep0#.720p.mkv",
+            "Judul E0#.mkv",
+            "Judul 0#.mkv",
+            "Judul.0#.720p.mkv",
+            "Judul 0# [8F3E05A1].mkv",
+            "Judul [0#].mkv",
+            "[Grup] Judul [0#][1080p].mkv",
+        ] {
+            let files = ["1", "2", "3"].map(|number| form.replace('#', number));
+            let files = files.each_ref().map(String::as_str);
+            assert_eq!(read(&files), ["Judul E1", "Judul E2", "Judul E3"], "{form}");
+            assert_eq!(read(&files[..2]), ["film", "film"], "{form}");
+        }
+    }
+
+    #[test]
+    fn three_files_must_be_three_episodes_of_one_series() {
+        for files in [
+            ["Judul 1.mkv", "Judul 1.mp4", "Judul 2.mkv"],
+            ["Judul 1.mkv", "Judul 2.mkv", "Lain 3.mkv"],
+            ["a\\Judul 1.mkv", "a\\Judul 2.mkv", "b\\Judul 3.mkv"],
+        ] {
+            assert_eq!(read(&files), ["film"; 3], "{files:?}");
+        }
+        assert_eq!(
+            read(&["Judul S1 01.mkv", "Judul S1 02.mkv", "Judul S2 01.mkv"]),
+            ["Judul S1 E1", "Judul S1 E2", "Judul S2 E1"]
+        );
+    }
+
+    #[test]
+    fn folder_names_the_series_when_the_files_do_not() {
+        for (folder, files, expected) in [
+            (
+                "Judul (2019)\\Season 2",
+                ["01.mkv", "02.mkv", "03.mkv"],
+                "Judul (2019) S2",
+            ),
+            (
+                "Judul\\Season 02 [1080p]",
+                ["01.mkv", "02.mkv", "03.mkv"],
+                "Judul S2",
+            ),
+            (
+                "[Grup] Judul Batch 01-12 [1080p]",
+                ["01.mkv", "02.mkv", "03.mkv"],
+                "Judul",
+            ),
+            (
+                "Judul\\Musim 1",
+                ["01 Awal.mkv", "02 - Area 51.mkv", "03 Musim 1999.mkv"],
+                "Judul S1",
+            ),
+            (
+                "Judul",
+                ["Episode 1 - Awal.mkv", "Episode 2.mkv", "Episode 3.mkv"],
+                "Judul",
+            ),
+            // The number in the title does not count.
+            (
+                "86\\Season 1",
+                ["86 01.mkv", "86 02.mkv", "86 03.mkv"],
+                "86 S1",
+            ),
+        ] {
+            let files = files.map(|file| format!("{folder}\\{file}"));
+            let expected = [1, 2, 3].map(|number| format!("{expected} E{number}"));
+            assert_eq!(read(&files.each_ref().map(String::as_str)), expected);
+        }
+    }
+
+    #[test]
+    fn known_episode_may_have_a_vague_name() {
+        for (file, expected) in [
+            ("Judul S02E03.mkv", "Judul S2 E3"),
+            ("Judul - 05.mkv", "Judul E5"),
+            ("Judul 05.mkv", "Judul E5"),
+            ("Judul\\05.mkv", "Judul E5"),
+            ("Judul\\05 Nama.mkv", "Judul E5"),
+        ] {
+            assert_eq!(
+                read_known(file).as_ref().map(show).as_deref(),
+                Some(expected),
+                "{file}"
+            );
+        }
+        assert_eq!(read_known("Judul.mkv"), None);
+    }
+
+    #[test]
+    fn numbered_films_stay_films() {
+        for files in [
+            [
+                "Star Wars Episode 4 (1977).mkv",
+                "Star Wars Episode 5 (1980).mkv",
+                "Star Wars Episode 6 (1983).mkv",
+            ],
+            [
+                "Star Wars\\Episode 4 (1977).mkv",
+                "Star Wars\\Episode 5 (1980).mkv",
+                "Star Wars\\Episode 6 (1983).mkv",
+            ],
+            ["Top\\01 Heat.mkv", "Top\\02 Dune.mkv", "Top\\03 Alien.mkv"],
+            [
+                "Judul 1 (2001).mkv",
+                "Judul 2 (2003).mkv",
+                "Judul 3 (2005).mkv",
+            ],
+            ["01.mkv", "02.mkv", "03.mkv"],
+            ["Judul 2001.mkv", "Judul 2002.mkv", "Judul 2003.mkv"],
+        ] {
+            assert_eq!(read(&files), ["film"; 3], "{files:?}");
         }
     }
 
