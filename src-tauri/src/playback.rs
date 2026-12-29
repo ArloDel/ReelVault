@@ -6,7 +6,7 @@ use sqlx::{SqlitePool, types::Json};
 use crate::{
     error::{AppError, AppResult},
     library::text,
-    movies::{MovieCard, MovieQuery, Sort, get_movies, unknown_movie},
+    movies::{Kind, MovieCard, MovieQuery, Sort, get_movies, unknown_movie},
     scanner::{ScanContext, now},
     series::{Episode, EpisodeNumber, episodes, neighbors, next_up},
     volume::resolve,
@@ -93,6 +93,7 @@ pub async fn set_watched(pool: &SqlitePool, media_ids: &[String], watched: bool)
 pub struct PlaybackInfo {
     pub media_file_id: String,
     pub movie_id: String,
+    pub kind: Kind,
     pub title: String,
     pub path: String,
     pub start_sec: i64,
@@ -140,6 +141,7 @@ pub fn end(ctx: &ScanContext) {
 #[derive(sqlx::FromRow)]
 struct Candidate {
     id: String,
+    kind: Kind,
     title: String,
     rel_path: String,
     volume_id: String,
@@ -166,7 +168,7 @@ async fn find_file(
             .map(|index| episodes[index].file_ids.iter().map(|id| &**id).collect()),
     };
     let files: Vec<Candidate> = sqlx::query_as(
-        "SELECT f.id, m.title, f.rel_path, lf.volume_id, lf.rel_path AS folder_path,
+        "SELECT f.id, m.kind, m.title, f.rel_path, lf.volume_id, lf.rel_path AS folder_path,
             coalesce(p.position_sec, 0) AS position_sec, coalesce(p.completed, 0) AS completed,
             coalesce(p.duration_sec, f.duration) AS duration_sec
          FROM media_file f JOIN movie m ON m.id = f.movie_id
@@ -211,6 +213,7 @@ async fn find_file(
                 },
                 media_file_id: file.id,
                 movie_id: movie_id.to_owned(),
+                kind: file.kind,
                 title: file.title,
                 duration_sec: file.duration_sec,
                 episode: index.and_then(|index| {
@@ -575,6 +578,7 @@ mod tests {
             number_end: None,
         };
         let title = Some("Pulang".into());
+        assert_eq!(info.kind, Kind::Series);
         assert_eq!(info.episode, Some(PlayingEpisode { place, title }));
     }
 
@@ -647,6 +651,7 @@ mod tests {
     async fn film_has_no_neighbors() {
         let lib = library_with(&TWO).await;
         let info = open(&lib, None, true).await.unwrap();
+        assert_eq!(info.kind, Kind::Movie);
         assert_eq!((info.episode, info.previous, info.next), (None, None, None));
     }
 

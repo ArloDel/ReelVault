@@ -287,6 +287,7 @@ export const listHiddenMovies = () => call<MovieCard[]>("list_hidden_movies");
 export interface PlaybackInfo {
   mediaFileId: string;
   movieId: string;
+  kind: Kind;
   title: string;
   path: string;
   startSec: number;
