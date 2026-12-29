@@ -11,6 +11,9 @@ use crate::{
     volume::resolve,
 };
 
+/// Under this many seconds is only a peek.
+pub const PEEK_SEC: i64 = 30;
+
 /// Whether a film counts as watched: 90% or more was played.
 pub fn is_completed(position: i64, duration: i64) -> bool {
     duration > 0 && position.saturating_mul(10) >= duration.saturating_mul(9)
