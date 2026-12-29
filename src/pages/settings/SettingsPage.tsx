@@ -164,6 +164,7 @@ function Playback() {
         name="resume"
         options={["always", "ask", "never"].map((value) => ({ value, label: t(`settings.resume.${value}`) }))}
       />
+      <SwitchSetting name="autoNext" hint="settings.autoNextHint" />
       <SelectSetting name="playbackSpeed" options={SPEEDS.map((value) => ({ value, label: `${value}x` }))} />
       <SelectSetting
         name="audioLanguage"

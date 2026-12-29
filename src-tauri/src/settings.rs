@@ -16,6 +16,7 @@ pub const AUDIO_LANGUAGE: &str = "audioLanguage";
 pub const SUBTITLE_LANGUAGE: &str = "subtitleLanguage";
 pub const RESUME: &str = "resume";
 pub const HARDWARE_DECODING: &str = "hardwareDecoding";
+pub const AUTO_NEXT: &str = "autoNext";
 
 /// What the window may see. The TMDB key itself stays in the backend.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -40,6 +41,8 @@ pub struct Settings {
     /// What Play does with a film that was started: `always` go on, `ask`, or `never`.
     pub resume: String,
     pub hardware_decoding: bool,
+    /// Go on with the next episode when one ends.
+    pub auto_next: bool,
 }
 
 /// `None` when the user never chose.
@@ -85,6 +88,7 @@ pub async fn settings(pool: &SqlitePool) -> AppResult<Settings> {
         subtitle_language: text(pool, SUBTITLE_LANGUAGE, "app").await?,
         resume: text(pool, RESUME, "always").await?,
         hardware_decoding: get_setting(pool, HARDWARE_DECODING).await?.unwrap_or(true),
+        auto_next: get_setting(pool, AUTO_NEXT).await?.unwrap_or(true),
     })
 }
 
@@ -100,11 +104,11 @@ pub async fn update(pool: &SqlitePool, key: &str, value: Value) -> AppResult<()>
         (
             METADATA_ENABLED | TMDB_API_KEY | LANGUAGE | THEME | LANDING_PAGE | SCAN_ON_START
             | SCAN_ON_RETURN | PLAYBACK_SPEED | AUDIO_LANGUAGE | SUBTITLE_LANGUAGE | RESUME
-            | HARDWARE_DECODING,
+            | HARDWARE_DECODING | AUTO_NEXT,
             Value::Null,
         ) => None,
         (
-            METADATA_ENABLED | SCAN_ON_START | SCAN_ON_RETURN | HARDWARE_DECODING,
+            METADATA_ENABLED | SCAN_ON_START | SCAN_ON_RETURN | HARDWARE_DECODING | AUTO_NEXT,
             value @ Value::Bool(_),
         ) => Some(value),
         (LANGUAGE, Value::String(text)) if ["id", "en"].contains(&&*text) => Some(text.into()),
@@ -264,6 +268,7 @@ mod tests {
             (AUDIO_LANGUAGE, json!("off")),
             (SUBTITLE_LANGUAGE, json!("file")),
             (RESUME, json!("maybe")),
+            (AUTO_NEXT, json!("8")),
         ] {
             let error = update(&pool, key, value).await.unwrap_err();
             assert_eq!(error.code(), "SETTING_INVALID", "{key}");
@@ -286,6 +291,7 @@ mod tests {
             (SUBTITLE_LANGUAGE, json!("app"), json!("off")),
             (RESUME, json!("always"), json!("ask")),
             (HARDWARE_DECODING, json!(true), json!(false)),
+            (AUTO_NEXT, json!(true), json!(false)),
         ] {
             assert_eq!(before[key], default, "{key}");
             update(&pool, key, other.clone()).await.unwrap();

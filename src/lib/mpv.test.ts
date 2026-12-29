@@ -67,6 +67,7 @@ const settings: Settings = {
   language: "id",
   theme: "dark",
   landingPage: "home",
+  autoNext: true,
   scanOnStart: true,
   scanOnReturn: true,
   playbackSpeed: 1,
