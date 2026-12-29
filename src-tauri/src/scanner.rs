@@ -27,7 +27,7 @@ use crate::{
     ffprobe::ProbeInfo,
     filename::{ParsedName, normalize_title, parse_name},
     library::{is_within, path_from_root, text},
-    metadata::move_to_title,
+    metadata::{move_to_title, queue_if_unknown},
     settings::settings,
     volume::{Volumes, resolve},
 };
@@ -701,15 +701,16 @@ async fn move_file(
     folder_id: &str,
     found: &Found,
 ) -> AppResult<()> {
-    let episode_path: Option<String> = sqlx::query_scalar(
-        "SELECT f.rel_path FROM media_file f JOIN movie m ON m.id = f.movie_id
+    let episode: Option<(String, String)> = sqlx::query_as(
+        "SELECT f.movie_id, f.rel_path FROM media_file f JOIN movie m ON m.id = f.movie_id
          WHERE f.id = ? AND m.kind = 'series' AND f.placement_locked = 0",
     )
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?;
-    if let Some(old_path) = episode_path {
+    if let Some((series, old_path)) = episode {
         renumber(conn, id, &old_path, &found.rel_path).await?;
+        queue_if_unknown(conn, &series).await?;
     }
     sqlx::query(
         "UPDATE media_file SET library_folder_id = ?, rel_path = ?, file_name = ?, file_size = ?,
@@ -781,7 +782,7 @@ async fn add_file(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(uuid::Uuid::new_v4().to_string())
-    .bind(movie_id)
+    .bind(&movie_id)
     .bind(folder_id)
     .bind(&found.rel_path)
     .bind(&found.file_name)
@@ -798,9 +799,9 @@ async fn add_file(
     .bind(episode.and_then(season_of))
     .bind(episode.and_then(|e| e.episode))
     .bind(episode.and_then(|e| e.episode_end))
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
-    Ok(())
+    queue_if_unknown(conn, &movie_id).await
 }
 
 /// A series with numbers but no season has one season.
@@ -961,6 +962,7 @@ async fn regroup(
             .execute(&mut *conn)
             .await?;
         move_to_title(conn, &[id], &series).await?;
+        queue_if_unknown(conn, &series).await?;
     }
     Ok(())
 }
@@ -1866,6 +1868,76 @@ pub(crate) mod tests {
             renamed("[Grup] Judul - 25.mkv", "", to).await,
             "Judul S3 E25"
         );
+    }
+
+    /// Scans, tells whether TMDB will be asked, and acts as if it answered.
+    async fn asks_again(lib: &Library) -> bool {
+        lib.scan().await;
+        let queued: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM movie WHERE match_state = 'pending')")
+                .fetch_one(&lib.ctx.pool)
+                .await
+                .unwrap();
+        change(lib, "UPDATE movie SET match_state = 'matched'").await;
+        queued
+    }
+
+    #[tokio::test]
+    async fn new_episode_queues_the_series_once() {
+        let lib = library().await;
+        lib.write("Judul S01E01.mkv");
+        assert!(asks_again(&lib).await);
+        change(
+            &lib,
+            "INSERT INTO episode (movie_id, season, number) SELECT movie.id, 1, n.value FROM movie, json_each('[1, 2, 3]') n",
+        )
+        .await;
+        assert!(!asks_again(&lib).await);
+        // TMDB told about this one already.
+        lib.write("Judul S01E02.mkv");
+        assert!(!asks_again(&lib).await);
+        // It does not have this one, and is not asked on every scan.
+        lib.write("Judul S01E09.mkv");
+        assert!(asks_again(&lib).await);
+        assert!(!asks_again(&lib).await);
+    }
+
+    #[tokio::test]
+    async fn renumbered_episode_queues_the_series() {
+        let lib = library().await;
+        lib.write("Judul S01E01.mkv");
+        assert!(asks_again(&lib).await);
+        change(
+            &lib,
+            "INSERT INTO episode (movie_id, season, number) SELECT id, 1, 1 FROM movie",
+        )
+        .await;
+        let path = |name: &str| lib.dir.path().join(name);
+        std::fs::rename(path("Judul S01E01.mkv"), path("Judul S02E01.mkv")).unwrap();
+        assert!(asks_again(&lib).await);
+    }
+
+    #[tokio::test]
+    async fn film_that_becomes_an_episode_queues_the_series() {
+        let lib = library().await;
+        lib.write("Judul S01E01.mkv");
+        assert!(asks_again(&lib).await);
+        change(
+            &lib,
+            "INSERT INTO episode (movie_id, season, number) SELECT id, 1, 1 FROM movie;
+             INSERT INTO movie (id, title, created_at, updated_at) VALUES ('old', 'Judul S01E02', '', '')",
+        )
+        .await;
+        lib.write("Judul S01E02.mkv");
+        lib.scan().await;
+        change(
+            &lib,
+            "UPDATE movie SET match_state = 'matched' WHERE kind = 'series';
+             UPDATE media_file SET movie_id = 'old', season = NULL, episode = NULL WHERE file_name LIKE '%E02%'",
+        )
+        .await;
+        assert!(asks_again(&lib).await);
+        assert_eq!(lib.count("movie").await, 1);
     }
 
     #[tokio::test]

@@ -29,8 +29,8 @@ function Match({ movie, onClose }: { movie: MovieDetail; onClose: () => void }) 
   const [picked, setPicked] = useState(movie.tmdbId);
   const apply = useMovieAction();
   const found = useQuery<Candidate[], AppError>({
-    queryKey: ["candidates", asked],
-    queryFn: () => searchCandidates(asked.title, asked.year),
+    queryKey: ["candidates", movie.kind, asked],
+    queryFn: () => searchCandidates(movie.kind, asked.title, asked.year),
     retry: false,
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
