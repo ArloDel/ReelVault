@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use chrono::{SecondsFormat, TimeDelta, Utc};
 use futures_util::future::try_join;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use sqlx::{SqlitePool, types::Json};
 
 use crate::{
     error::{AppError, AppResult},
@@ -76,7 +76,8 @@ pub enum Sort {
     WatchedDesc,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+/// `page!` lists the fields in this order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MovieCard {
     pub id: String,
@@ -98,12 +99,12 @@ pub struct MovieCard {
     pub favorite: bool,
     pub in_watchlist: bool,
     /// Without specials and extras. 0 for a film.
-    #[sqlx(skip)]
+    #[serde(skip_deserializing)]
     pub episode_count: usize,
-    #[sqlx(skip)]
+    #[serde(skip_deserializing)]
     pub watched_count: usize,
     /// `None` for a film, and for a series with nothing but extras.
-    #[sqlx(skip)]
+    #[serde(skip_deserializing)]
     pub next_episode: Option<EpisodeNumber>,
 }
 
@@ -171,16 +172,16 @@ macro_rules! matching_films {
 }
 
 /// One page of cards, ordered by `$first` and then by title. An order picked inside the query is
-/// slow on a full list.
+/// slow on a full list, and so is a column per field.
 macro_rules! page {
     ($first:literal) => {
         matching_films!(
-            "SELECT m.id, m.kind, m.title, m.release_year, m.runtime, m.rating, m.poster_path,
-                CASE best.rank WHEN 0 THEN 'available' WHEN 1 THEN 'offline' ELSE 'missing' END AS status,
+            "SELECT json_array(m.id, m.kind, m.title, m.release_year, m.runtime, m.rating, m.poster_path,
+                CASE best.rank WHEN 0 THEN 'available' WHEN 1 THEN 'offline' ELSE 'missing' END,
                 p.position_sec, p.duration_sec,
-                coalesce(p.completed, 0) AS completed,
-                m.favorited_at IS NOT NULL AS favorite,
-                m.watchlisted_at IS NOT NULL AS in_watchlist",
+                json(iif(p.completed, 'true', 'false')),
+                json(iif(m.favorited_at IS NULL, 'false', 'true')),
+                json(iif(m.watchlisted_at IS NULL, 'false', 'true')))",
             "ORDER BY ",
             $first,
             "m.title COLLATE NOCASE, m.release_year, m.id LIMIT ?16 OFFSET ?17"
@@ -219,7 +220,7 @@ pub async fn list_hidden(pool: &SqlitePool) -> AppResult<Vec<MovieCard>> {
 }
 
 async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<MoviePage> {
-    let page = sqlx::query_as(match query.sort {
+    let page = sqlx::query_scalar(match query.sort {
         Sort::TitleAsc => page!(""),
         Sort::TitleDesc => page!("m.title COLLATE NOCASE DESC, "),
         Sort::AddedDesc => page!("m.created_at DESC, "),
@@ -229,13 +230,13 @@ async fn find(pool: &SqlitePool, query: &MovieQuery, hidden: bool) -> AppResult<
         Sort::WatchedDesc => page!("p.last_watched_at DESC NULLS LAST, "),
     });
     let page = async {
-        let cards: Vec<MovieCard> = bind_filters!(page, query, hidden)
+        let cards: Vec<Json<MovieCard>> = bind_filters!(page, query, hidden)
             // SQLite reads a negative limit as none.
             .bind(query.limit.unwrap_or(-1))
             .bind(query.offset)
             .fetch_all(pool)
             .await?;
-        Ok(cards)
+        Ok(cards.into_iter().map(|Json(card)| card).collect::<Vec<_>>())
     };
     // A full list needs most episodes. Reading them at the same time as the cards is faster than
     // waiting to know which.
