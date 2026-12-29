@@ -557,6 +557,22 @@ pub(crate) async fn change_film(
     Ok(old_pictures.into_iter().flatten().collect())
 }
 
+/// Asks TMDB once more about a series it knows, when a file has a number without details. For after a
+/// file was added or renumbered. Never on every scan, or an episode TMDB does not have would be
+/// asked for without end.
+pub(crate) async fn queue_if_unknown(conn: &mut SqliteConnection, movie_id: &str) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE movie SET match_state = 'pending'
+         WHERE id = ? AND kind = 'series' AND match_state = 'matched' AND EXISTS (
+            SELECT 1 FROM media_file f WHERE f.movie_id = movie.id AND f.episode IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM episode e WHERE e.movie_id = movie.id AND e.season = f.season AND e.number = f.episode))",
+    )
+    .bind(movie_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// Films without files left. Their search entry goes too.
 async fn delete_movie(conn: &mut SqliteConnection, id: &str) -> AppResult<()> {
     unindex_movie(conn, id).await?;
