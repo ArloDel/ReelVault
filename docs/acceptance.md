@@ -159,7 +159,7 @@ Library dibuat dengan 0.1.0 yang dipasang: 2 film dan 7 episode yang masih tampi
 | Urut rating | 97 ms |
 | Lanjutkan menonton | 47 ms |
 
-Urut rating mepet ke batas. Saat laptop menahan prosesor di sekitar 58%, tes gagal: empat daftar terbesar dan "Film saja" butuh 115 sampai 162 ms.
+Urut rating mepet ke batas. Diukur lagi 1 Januari 2027 dengan prosesor di 84%, enam kali: 99 sampai 105 ms, jadi kadang lewat. Daftar lain tetap di bawah 100 ms. Saat laptop menahan prosesor di sekitar 58%, tes gagal: empat daftar terbesar dan "Film saja" butuh 115 sampai 162 ms.
 
 Query diperbaiki selama task ini. Diukur dengan prosesor tertahan dan setelan build yang sama, semua film dan series turun dari 252 ke 157 ms, dan Lanjutkan menonton dari 162 ke 72 ms. Cari nama pemeran naik dari 43 ke 72 ms, karena episode kini dibaca bersamaan dengan daftarnya.
 
@@ -177,3 +177,17 @@ Installer 76 MB, terpasang 242 MB. Yang diuji memakai identitas uji. Installer d
 - File series asli. Tidak ada contoh yang tersedia.
 - Series dengan TMDB asli.
 - Mencabut HDD saat menonton series. Baru disimulasikan.
+
+## File yang dihapus (1 Januari 2027)
+
+Diuji di aplikasi asli dengan data uji: 3 film dan 1 series berisi 3 episode.
+
+| Uji | Hasil |
+|---|---|
+| Film dihapus, lalu diputar | LULUS. Player bilang filenya tidak ada. Film keluar dari daftar film, Beranda, dan Lanjutkan Menonton tanpa scan |
+| Episode yang sudah ditonton dihapus, lalu scan | LULUS. Episode tidak tampil dan tidak dihitung. Series tetap di Lanjutkan Menonton, lanjut ke episode berikutnya |
+| Semua episode dihapus | LULUS. Series tidak tampil |
+| Halaman folder | LULUS. File yang dihapus terpisah dari file yang rusak, tanpa warna merah |
+| File dikembalikan, lalu scan | LULUS. Film dan series muncul lagi dengan posisi, hitungan, dan favoritnya |
+
+Kecepatan tidak berubah. Build lama dan baru dijalankan bergantian enam kali, dengan selisih nilai tengah paling banyak 4 ms.

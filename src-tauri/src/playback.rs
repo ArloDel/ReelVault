@@ -226,6 +226,13 @@ async fn find_file(
                 next: next.map(best_file),
             });
         }
+        // Lists leave it out from now on. A scan that finds it again brings it back.
+        if folder.is_dir() && matches!(path.try_exists(), Ok(false)) {
+            sqlx::query("UPDATE media_file SET status = 'missing' WHERE id = ?")
+                .bind(&file.id)
+                .execute(&ctx.pool)
+                .await?;
+        }
     }
     Err(if offline {
         AppError::Known {
@@ -252,7 +259,7 @@ pub async fn continue_watching(pool: &SqlitePool) -> AppResult<Vec<MovieCard>> {
         let position = film.position_sec.unwrap_or(0);
         // The next episode of a series is a finished one when the others are missing.
         let finished = film.completed || is_completed(position, film.duration_sec.unwrap_or(0));
-        !finished && (position >= PEEK_SEC || film.watched_count > 0)
+        !finished && (position >= PEEK_SEC || film.finished_one)
     });
     Ok(films)
 }
@@ -716,6 +723,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn file_that_is_gone_is_marked_at_once() {
+        let lib = library_with(&TWO).await;
+        let gone = async || -> i64 {
+            sqlx::query_scalar("SELECT count(*) FROM media_file WHERE status = 'missing'")
+                .fetch_one(&lib.ctx.pool)
+                .await
+                .unwrap()
+        };
+        delete(&lib, TWO[0]);
+        open(&lib, Some(TWO[0]), false).await.unwrap_err();
+        assert_eq!(gone().await, 1);
+        // Without the whole folder it may be a drive that is going away, so only a scan decides.
+        std::fs::remove_dir_all(lib.dir.path()).unwrap();
+        let error = open(&lib, None, false).await.unwrap_err();
+        assert_eq!(error.code(), "FILE_MISSING");
+        assert_eq!(gone().await, 1);
+    }
+
+    #[tokio::test]
     async fn falls_back_to_other_available_file() {
         let lib = library_with(&TWO).await;
         save(&lib, TWO[0], 600, None).await;
@@ -810,6 +836,20 @@ mod tests {
         )
         .await;
         assert!(started(&lib).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn deleting_a_watched_episode_keeps_the_series() {
+        let lib = library_with(&SERIES).await;
+        save(&lib, &stored("S01E01"), 7100, None).await;
+        save(&lib, &stored("S01E02"), 7100, None).await;
+        delete(&lib, &stored("S01E02"));
+        lib.scan().await;
+        // Goes on after the deleted one, not with the first one left.
+        assert_eq!(started(&lib).await, ["Naruto 2x1"]);
+        delete(&lib, &stored("S01E01"));
+        lib.scan().await;
+        assert_eq!(started(&lib).await, ["Naruto 2x1"]);
     }
 
     #[tokio::test]

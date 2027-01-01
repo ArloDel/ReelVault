@@ -7,25 +7,35 @@ import { errorText, t } from "@/lib/i18n";
 
 const VIDEO_EXTENSIONS = ["mp4", "mkv", "avi", "mov", "wmv", "webm", "m4v"];
 
-/** Files of a folder that are missing or unreadable. A missing one can be pointed at its new place. */
+/** Files of a folder that are unreadable, and apart from them those that are gone. One that is gone can be pointed at its new place. */
 export function ProblemFiles({ folder }: { folder: LibraryFolder }) {
   const files = useQuery({
     queryKey: ["problem-files", folder.id],
     queryFn: () => listProblemFiles(folder.id),
   });
-  if (!files.data?.length) return null;
+  // Deleting a film is no mistake, so those do not ask for attention.
+  const gone = files.data?.filter((file) => file.status === "missing") ?? [];
+  const unreadable = files.data?.filter((file) => file.status !== "missing") ?? [];
 
-  return (
-    <details className="group mt-4 rounded-lg border">
-      <summary className="cursor-pointer list-none px-4 py-2 text-sm font-medium text-destructive marker:hidden [&::-webkit-details-marker]:hidden">
-        {t("problems.count", { count: files.data.length })}
-      </summary>
-      <ul className="divide-y border-t">
-        {files.data.map((file) => (
-          <ProblemRow key={file.id} file={file} folder={folder} />
-        ))}
-      </ul>
-    </details>
+  return [
+    { label: "problems.count" as const, files: unreadable, color: "text-destructive" },
+    { label: "problems.gone" as const, files: gone, color: "text-muted-foreground" },
+  ].map(
+    ({ label, files, color }) =>
+      files.length > 0 && (
+        <details key={label} className="group mt-4 rounded-lg border">
+          <summary
+            className={`cursor-pointer list-none px-4 py-2 text-sm font-medium marker:hidden [&::-webkit-details-marker]:hidden ${color}`}
+          >
+            {t(label, { count: files.length })}
+          </summary>
+          <ul className="divide-y border-t">
+            {files.map((file) => (
+              <ProblemRow key={file.id} file={file} folder={folder} />
+            ))}
+          </ul>
+        </details>
+      ),
   );
 }
 

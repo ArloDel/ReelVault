@@ -59,6 +59,11 @@ impl Episode {
         })
     }
 
+    /// No file of it is left, as far as the last scan could tell.
+    pub fn is_missing(&self) -> bool {
+        self.status == "missing"
+    }
+
     /// Neither a special nor an extra.
     pub fn is_regular(&self) -> bool {
         self.season >= Some(1) && self.number.is_some()
@@ -157,7 +162,7 @@ struct EpisodeFile {
 pub fn neighbors(episodes: &[Episode], index: usize) -> (Option<&Episode>, Option<&Episode>) {
     let line = |episode: &Episode| (episode.is_regular(), episode.number.is_some());
     let fits =
-        |episode: &&Episode| line(episode) == line(&episodes[index]) && episode.status != "missing";
+        |episode: &&Episode| line(episode) == line(&episodes[index]) && !episode.is_missing();
     (
         episodes[..index].iter().rfind(fits),
         episodes[index + 1..].iter().find(fits),
@@ -165,22 +170,23 @@ pub fn neighbors(episodes: &[Episode], index: usize) -> (Option<&Episode>, Optio
 }
 
 /// The episode that Play starts, as an index: the one watched last while it is not finished, else
-/// the next one that is not. A peek does not count as watched. Takes episodes in order. Specials and extras only count when there is
-/// nothing else, and a missing file is passed over.
+/// the next one that is not. A peek does not count as watched. Takes episodes in order. Specials
+/// and extras only count when nothing else is left, and a missing file is passed over.
 pub fn next_up(episodes: &[Episode]) -> Option<usize> {
     let of = |wanted: fn(&Episode) -> bool| -> Vec<usize> {
         (0..episodes.len())
             .filter(|i| wanted(&episodes[*i]))
             .collect()
     };
+    let playable = |i: &usize| !episodes[*i].is_missing();
     let line = [
         of(Episode::is_regular),
         of(|e| e.number.is_some()),
         of(|_| true),
     ]
     .into_iter()
-    .find(|line| !line.is_empty())?;
-    let playable = |i: &usize| episodes[*i].status != "missing";
+    .find(|line| line.iter().any(playable))
+    .unwrap_or_else(|| of(|_| true));
     let open = |i: &usize| playable(i) && !episodes[*i].completed;
 
     // The later episode wins when a whole season was marked at once.
@@ -880,6 +886,7 @@ mod tests {
                 Some("1x3"),
             ),
             ("only a peek", vec!["1x1", "1x2", "1x3 p1"], Some("1x1")),
+            ("only specials left", vec!["1x1 m", "0x1"], Some("0x1")),
             ("all missing", vec!["1x1 m", "1x2 m"], Some("1x1")),
             ("empty", vec![], None),
         ] {

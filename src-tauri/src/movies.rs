@@ -88,7 +88,7 @@ pub struct MovieCard {
     pub runtime: Option<i64>,
     pub rating: Option<f64>,
     pub poster_path: Option<String>,
-    /// Of the best file: `available`, else `offline`, else `missing`.
+    /// Of the best file: `available`, else `offline`.
     pub status: String,
     /// Of the file watched last. `None` when the film was never played. For a series: of the episode
     /// that is next.
@@ -98,11 +98,14 @@ pub struct MovieCard {
     pub completed: bool,
     pub favorite: bool,
     pub in_watchlist: bool,
-    /// Without specials and extras. 0 for a film.
+    /// Without specials, extras and deleted ones. 0 for a film.
     #[serde(skip_deserializing)]
     pub episode_count: usize,
     #[serde(skip_deserializing)]
     pub watched_count: usize,
+    /// An episode was watched to the end. It may be deleted by now.
+    #[serde(skip)]
+    pub finished_one: bool,
     /// `None` for a film, and for a series with nothing but extras.
     #[serde(skip_deserializing)]
     pub next_episode: Option<EpisodeNumber>,
@@ -117,8 +120,9 @@ pub struct MoviePage {
 }
 
 /// `$select`, then the films that match, then `$rest`. `live` holds the files of folders that are
-/// still in the library; `best` ranks the best file of each film with one, `p` is the progress of
-/// the file watched last. Both are gathered once: looking them up per film is slow on a full list.
+/// still in the library; `best` ranks the best file of each film that has one left, `p` is the
+/// progress of the file watched last, which may be deleted by now. Both are gathered once: looking
+/// them up per film is slow on a full list.
 macro_rules! matching_films {
     ($select:literal $(, $rest:literal)*) => {
         concat!(
@@ -127,8 +131,8 @@ macro_rules! matching_films {
                 WHERE lf.removed_at IS NULL
              ),
              best AS MATERIALIZED (
-                SELECT movie_id, min(CASE status WHEN 'available' THEN 0 WHEN 'offline' THEN 1 ELSE 2 END) AS rank
-                FROM live GROUP BY movie_id
+                SELECT movie_id, min(status = 'offline') AS away
+                FROM live WHERE status <> 'missing' GROUP BY movie_id
              ),
              -- SQLite takes the other columns from the row that has the max.
              last AS MATERIALIZED (
@@ -158,7 +162,7 @@ macro_rules! matching_films {
                         WHEN max(f.width, f.height) >= 1800 OR min(f.width, f.height) >= 1000 THEN 'fhd'
                         WHEN max(f.width, f.height) >= 1200 OR min(f.width, f.height) >= 700 THEN 'hd'
                         ELSE 'sd' END
-                    FROM live f WHERE f.movie_id = m.id AND f.width > 0 AND f.height > 0
+                    FROM live f WHERE f.movie_id = m.id AND f.status <> 'missing' AND f.width > 0 AND f.height > 0
                 ))
                 AND (NOT ?9 OR m.favorited_at IS NOT NULL)
                 AND (NOT ?10 OR m.watchlisted_at IS NOT NULL)
@@ -177,7 +181,7 @@ macro_rules! page {
     ($first:literal) => {
         matching_films!(
             "SELECT json_array(m.id, m.kind, m.title, m.release_year, m.runtime, m.rating, m.poster_path,
-                CASE best.rank WHEN 0 THEN 'available' WHEN 1 THEN 'offline' ELSE 'missing' END,
+                iif(best.away, 'offline', 'available'),
                 p.position_sec, p.duration_sec,
                 json(iif(p.completed, 'true', 'false')),
                 json(iif(m.favorited_at IS NULL, 'false', 'true')),
@@ -280,11 +284,13 @@ async fn every_episode(pool: &SqlitePool) -> AppResult<HashMap<String, Vec<Episo
 
 impl MovieCard {
     fn show_episodes(&mut self, episodes: &[Episode]) {
-        let regular: Vec<_> = episodes.iter().filter(|e| e.is_regular()).collect();
+        self.finished_one = episodes.iter().any(|e| e.completed);
+        let left = || episodes.iter().filter(|e| !e.is_missing());
+        let regular: Vec<_> = left().filter(|e| e.is_regular()).collect();
         self.episode_count = regular.len();
         self.watched_count = regular.iter().filter(|e| e.completed).count();
         self.completed = if regular.is_empty() {
-            episodes.iter().all(|e| e.completed)
+            left().all(|e| e.completed)
         } else {
             self.watched_count == self.episode_count
         };
@@ -311,7 +317,7 @@ pub async fn list_genres(pool: &SqlitePool) -> AppResult<Vec<GenreCount>> {
         "WITH shown AS MATERIALIZED (
             SELECT m.id FROM movie m WHERE m.hidden_at IS NULL AND EXISTS (
                 SELECT 1 FROM media_file f JOIN library_folder lf ON lf.id = f.library_folder_id
-                WHERE f.movie_id = m.id AND lf.removed_at IS NULL
+                WHERE f.movie_id = m.id AND lf.removed_at IS NULL AND f.status <> 'missing'
             )
          )
          SELECT g.id, g.name, count(*) AS movie_count
@@ -442,11 +448,25 @@ pub async fn get_detail(
         file.path = text(&folder.join(&file.path))?.to_owned();
         film.files.push(file);
     }
+    // The best come first, so a deleted file in front means that nothing is left.
+    if film.files.first().is_some_and(|f| f.status != "missing") {
+        film.files.retain(|f| f.status != "missing");
+    }
     film.episodes = episodes(pool, &[movie_id], true)
         .await?
         .remove(movie_id)
         .unwrap_or_default();
     film.next_episode_index = next_up(&film.episodes);
+    // What was watched tells which one is next, so deleted ones only go now.
+    if film.episodes.iter().any(|e| !e.is_missing()) {
+        film.next_episode_index = film.next_episode_index.map(|next| {
+            film.episodes[..next]
+                .iter()
+                .filter(|e| !e.is_missing())
+                .count()
+        });
+        film.episodes.retain(|e| !e.is_missing());
+    }
     Ok(film)
 }
 
@@ -663,7 +683,6 @@ mod tests {
         let pool = library().await;
         film(&pool, "Dune", Some(2021)).await;
         file(&pool, "a", "Dune", "f", "missing").await;
-        assert_eq!(only(&pool).await.status, "missing");
         file(&pool, "b", "Dune", "f", "offline").await;
         assert_eq!(only(&pool).await.status, "offline");
         file(&pool, "c", "Dune", "f", "available").await;
@@ -672,6 +691,38 @@ mod tests {
         assert_eq!(card.release_year, Some(2021));
         run(&pool, "UPDATE movie SET runtime = 155").await;
         assert_eq!(only(&pool).await.runtime, Some(155));
+    }
+
+    #[tokio::test]
+    async fn film_without_any_file_left_is_not_listed() {
+        let pool = films(&["Dune"]).await;
+        run(&pool, "UPDATE media_file SET status = 'missing'").await;
+        assert!(list(&pool, MovieQuery::default()).await.is_empty());
+        assert!(search(&pool, "dune").await.is_empty());
+        // The file is found again.
+        run(&pool, "UPDATE media_file SET status = 'available'").await;
+        assert_eq!(only(&pool).await.id, "Dune");
+    }
+
+    #[tokio::test]
+    async fn resolution_of_a_deleted_file_does_not_count() {
+        let pool = films(&["Dune"]).await;
+        file(&pool, "4k", "Dune", "f", "missing").await;
+        run(
+            &pool,
+            "UPDATE media_file SET width = 1920, height = 1080 WHERE id = 'Dune';
+             UPDATE media_file SET width = 3840, height = 2160 WHERE id = '4k'",
+        )
+        .await;
+        let with = async |resolution| {
+            let query = MovieQuery {
+                resolution: Some(resolution),
+                ..MovieQuery::default()
+            };
+            list(&pool, query).await.len()
+        };
+        assert_eq!(with(Resolution::Fhd).await, 1);
+        assert_eq!(with(Resolution::Uhd).await, 0);
     }
 
     #[tokio::test]
@@ -799,6 +850,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn card_does_not_count_deleted_episodes() {
+        let pool = film_and_series().await;
+        let shown = async || {
+            let naruto = card(&pool, "Naruto").await;
+            (
+                naruto.episode_count,
+                naruto.watched_count,
+                naruto.completed,
+                naruto.next_episode.unwrap().number,
+            )
+        };
+        // The first one was watched, then deleted.
+        run(
+            &pool,
+            "UPDATE media_file SET status = 'missing' WHERE id = 'Naruto'",
+        )
+        .await;
+        assert_eq!(shown().await, (2, 0, false, 2));
+        run(
+            &pool,
+            "UPDATE media_file SET status = iif(id IN ('n2', 'n3'), 'missing', 'available')",
+        )
+        .await;
+        assert_eq!(shown().await, (1, 1, true, 1));
+    }
+
+    #[tokio::test]
     async fn card_shows_the_next_episode() {
         let pool = film_and_series().await;
         let naruto = card(&pool, "Naruto").await;
@@ -855,6 +933,26 @@ mod tests {
             (dune.kind, dune.episodes, dune.next_episode_index),
             (Kind::Movie, vec![], None)
         );
+    }
+
+    #[tokio::test]
+    async fn detail_leaves_out_deleted_episodes() {
+        let pool = film_and_series().await;
+        let naruto = async || {
+            let found = get_detail(&pool, &FakeVolumes(vec![]), "Naruto")
+                .await
+                .unwrap();
+            (found.episodes.len(), found.next_episode_index)
+        };
+        run(
+            &pool,
+            "UPDATE media_file SET status = 'missing' WHERE id = 'Naruto'",
+        )
+        .await;
+        assert_eq!(naruto().await, (4, Some(0)));
+        // With nothing left, the page still tells what was here.
+        run(&pool, "UPDATE media_file SET status = 'missing'").await;
+        assert_eq!(naruto().await, (5, Some(0)));
     }
 
     #[tokio::test]
@@ -1307,6 +1405,13 @@ mod tests {
                 ('A', 'g1'), ('B', 'g1'), ('A', 'g2'), ('Hidden', 'g1'), ('Hidden', 'g3'), ('Removed', 'g4')",
         )
         .await;
+        film(&pool, "Deleted", None).await;
+        file(&pool, "d", "Deleted", "f", "missing").await;
+        run(
+            &pool,
+            "INSERT INTO movie_genre (movie_id, genre_id) VALUES ('Deleted', 'g1'), ('Deleted', 'g4')",
+        )
+        .await;
         // Two files of one film are still one film.
         file(&pool, "a2", "A", "f", "available").await;
         let genres = list_genres(&pool).await.unwrap();
@@ -1389,6 +1494,20 @@ mod tests {
             (None, Some(60))
         );
         assert_eq!(files[0].duration_sec, Some(6000));
+    }
+
+    #[tokio::test]
+    async fn detail_leaves_out_deleted_files() {
+        let pool = films(&["Dune"]).await;
+        file(&pool, "deleted", "Dune", "f", "missing").await;
+        let ids = async || {
+            let film = detail(&pool, FakeVolumes(vec![]), "Dune").await.unwrap();
+            film.files.into_iter().map(|f| f.id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids().await, ["Dune"]);
+        // With nothing left, the page still tells where the file was.
+        run(&pool, "UPDATE media_file SET status = 'missing'").await;
+        assert_eq!(ids().await.len(), 2);
     }
 
     #[tokio::test]
