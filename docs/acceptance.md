@@ -177,3 +177,17 @@ Installer 76 MB, terpasang 242 MB. Yang diuji memakai identitas uji. Installer d
 - File series asli. Tidak ada contoh yang tersedia.
 - Series dengan TMDB asli.
 - Mencabut HDD saat menonton series. Baru disimulasikan.
+
+## File yang dihapus (1 Januari 2027)
+
+Diuji di aplikasi asli dengan data uji: 3 film dan 1 series berisi 3 episode.
+
+| Uji | Hasil |
+|---|---|
+| Film dihapus, lalu diputar | LULUS. Player bilang filenya tidak ada. Film keluar dari daftar film, Beranda, dan Lanjutkan Menonton tanpa scan |
+| Episode yang sudah ditonton dihapus, lalu scan | LULUS. Episode tidak tampil dan tidak dihitung. Series tetap di Lanjutkan Menonton, lanjut ke episode berikutnya |
+| Semua episode dihapus | LULUS. Series tidak tampil |
+| Halaman folder | LULUS. File yang dihapus terpisah dari file yang rusak, tanpa warna merah |
+| File dikembalikan, lalu scan | LULUS. Film dan series muncul lagi dengan posisi, hitungan, dan favoritnya |
+
+Kecepatan tidak berubah. Build lama dan baru dijalankan bergantian enam kali, dengan selisih nilai tengah paling banyak 4 ms.
