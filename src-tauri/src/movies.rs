@@ -453,6 +453,16 @@ pub async fn get_detail(
         .remove(movie_id)
         .unwrap_or_default();
     film.next_episode_index = next_up(&film.episodes);
+    // What was watched tells which one is next, so deleted ones only go now.
+    if film.episodes.iter().any(|e| !e.is_missing()) {
+        film.next_episode_index = film.next_episode_index.map(|next| {
+            film.episodes[..next]
+                .iter()
+                .filter(|e| !e.is_missing())
+                .count()
+        });
+        film.episodes.retain(|e| !e.is_missing());
+    }
     Ok(film)
 }
 
@@ -919,6 +929,26 @@ mod tests {
             (dune.kind, dune.episodes, dune.next_episode_index),
             (Kind::Movie, vec![], None)
         );
+    }
+
+    #[tokio::test]
+    async fn detail_leaves_out_deleted_episodes() {
+        let pool = film_and_series().await;
+        let naruto = async || {
+            let found = get_detail(&pool, &FakeVolumes(vec![]), "Naruto")
+                .await
+                .unwrap();
+            (found.episodes.len(), found.next_episode_index)
+        };
+        run(
+            &pool,
+            "UPDATE media_file SET status = 'missing' WHERE id = 'Naruto'",
+        )
+        .await;
+        assert_eq!(naruto().await, (4, Some(0)));
+        // With nothing left, the page still tells what was here.
+        run(&pool, "UPDATE media_file SET status = 'missing'").await;
+        assert_eq!(naruto().await, (5, Some(0)));
     }
 
     #[tokio::test]
