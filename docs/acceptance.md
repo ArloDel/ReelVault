@@ -159,7 +159,7 @@ Library dibuat dengan 0.1.0 yang dipasang: 2 film dan 7 episode yang masih tampi
 | Urut rating | 97 ms |
 | Lanjutkan menonton | 47 ms |
 
-Urut rating mepet ke batas. Saat laptop menahan prosesor di sekitar 58%, tes gagal: empat daftar terbesar dan "Film saja" butuh 115 sampai 162 ms.
+Urut rating mepet ke batas. Diukur lagi 1 Januari 2027 dengan prosesor di 84%, enam kali: 99 sampai 105 ms, jadi kadang lewat. Daftar lain tetap di bawah 100 ms. Saat laptop menahan prosesor di sekitar 58%, tes gagal: empat daftar terbesar dan "Film saja" butuh 115 sampai 162 ms.
 
 Query diperbaiki selama task ini. Diukur dengan prosesor tertahan dan setelan build yang sama, semua film dan series turun dari 252 ke 157 ms, dan Lanjutkan menonton dari 162 ke 72 ms. Cari nama pemeran naik dari 43 ke 72 ms, karena episode kini dibaca bersamaan dengan daftarnya.
 
