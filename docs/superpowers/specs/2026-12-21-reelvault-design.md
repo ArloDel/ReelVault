@@ -51,7 +51,7 @@ Sutradara, pemeran, favorit, dan watchlist cukup kolom di `movie`. Tidak perlu t
 ## Aturan
 
 1. **Drive:** folder dikenali dari serial volume + path relatif. Huruf drive boleh ganti.
-2. **Status file:** `available`, `offline` (drive lepas), `missing` (drive ada, file tidak ada).
+2. **Status file:** `available`, `offline` (drive lepas), `missing` (drive ada, file tidak ada). Film atau episode yang semua filenya `missing` tidak ditampilkan. Datanya tetap disimpan, dan muncul lagi bila file kembali.
 3. **File berubah:** dilewati bila ukuran dan tanggal sama.
 4. **Fingerprint:** BLAKE3 dari ukuran + 64 KB awal + 64 KB akhir.
 5. **File pindah:** file baru dengan fingerprint sama, dan file lama hilang saat drive-nya ada, dianggap file yang sama. Riwayat ikut.
