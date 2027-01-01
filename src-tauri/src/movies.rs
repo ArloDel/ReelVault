@@ -312,7 +312,7 @@ pub async fn list_genres(pool: &SqlitePool) -> AppResult<Vec<GenreCount>> {
         "WITH shown AS MATERIALIZED (
             SELECT m.id FROM movie m WHERE m.hidden_at IS NULL AND EXISTS (
                 SELECT 1 FROM media_file f JOIN library_folder lf ON lf.id = f.library_folder_id
-                WHERE f.movie_id = m.id AND lf.removed_at IS NULL
+                WHERE f.movie_id = m.id AND lf.removed_at IS NULL AND f.status <> 'missing'
             )
          )
          SELECT g.id, g.name, count(*) AS movie_count
@@ -1337,6 +1337,13 @@ mod tests {
              INSERT INTO genre (id, name) VALUES ('g1', 'Drama'), ('g2', 'crime'), ('g3', 'Horror'), ('g4', 'Western');
              INSERT INTO movie_genre (movie_id, genre_id) VALUES
                 ('A', 'g1'), ('B', 'g1'), ('A', 'g2'), ('Hidden', 'g1'), ('Hidden', 'g3'), ('Removed', 'g4')",
+        )
+        .await;
+        film(&pool, "Deleted", None).await;
+        file(&pool, "d", "Deleted", "f", "missing").await;
+        run(
+            &pool,
+            "INSERT INTO movie_genre (movie_id, genre_id) VALUES ('Deleted', 'g1'), ('Deleted', 'g4')",
         )
         .await;
         // Two files of one film are still one film.
