@@ -98,11 +98,14 @@ pub struct MovieCard {
     pub completed: bool,
     pub favorite: bool,
     pub in_watchlist: bool,
-    /// Without specials and extras. 0 for a film.
+    /// Without specials, extras and deleted ones. 0 for a film.
     #[serde(skip_deserializing)]
     pub episode_count: usize,
     #[serde(skip_deserializing)]
     pub watched_count: usize,
+    /// An episode was watched to the end. It may be deleted by now.
+    #[serde(skip)]
+    pub finished_one: bool,
     /// `None` for a film, and for a series with nothing but extras.
     #[serde(skip_deserializing)]
     pub next_episode: Option<EpisodeNumber>,
@@ -281,11 +284,13 @@ async fn every_episode(pool: &SqlitePool) -> AppResult<HashMap<String, Vec<Episo
 
 impl MovieCard {
     fn show_episodes(&mut self, episodes: &[Episode]) {
-        let regular: Vec<_> = episodes.iter().filter(|e| e.is_regular()).collect();
+        self.finished_one = episodes.iter().any(|e| e.completed);
+        let left = || episodes.iter().filter(|e| !e.is_missing());
+        let regular: Vec<_> = left().filter(|e| e.is_regular()).collect();
         self.episode_count = regular.len();
         self.watched_count = regular.iter().filter(|e| e.completed).count();
         self.completed = if regular.is_empty() {
-            episodes.iter().all(|e| e.completed)
+            left().all(|e| e.completed)
         } else {
             self.watched_count == self.episode_count
         };
@@ -828,6 +833,33 @@ mod tests {
         .await;
         let naruto = card(&pool, "Naruto").await;
         assert_eq!((naruto.watched_count, naruto.completed), (3, true));
+    }
+
+    #[tokio::test]
+    async fn card_does_not_count_deleted_episodes() {
+        let pool = film_and_series().await;
+        let shown = async || {
+            let naruto = card(&pool, "Naruto").await;
+            (
+                naruto.episode_count,
+                naruto.watched_count,
+                naruto.completed,
+                naruto.next_episode.unwrap().number,
+            )
+        };
+        // The first one was watched, then deleted.
+        run(
+            &pool,
+            "UPDATE media_file SET status = 'missing' WHERE id = 'Naruto'",
+        )
+        .await;
+        assert_eq!(shown().await, (2, 0, false, 2));
+        run(
+            &pool,
+            "UPDATE media_file SET status = iif(id IN ('n2', 'n3'), 'missing', 'available')",
+        )
+        .await;
+        assert_eq!(shown().await, (1, 1, true, 1));
     }
 
     #[tokio::test]

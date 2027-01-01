@@ -252,7 +252,7 @@ pub async fn continue_watching(pool: &SqlitePool) -> AppResult<Vec<MovieCard>> {
         let position = film.position_sec.unwrap_or(0);
         // The next episode of a series is a finished one when the others are missing.
         let finished = film.completed || is_completed(position, film.duration_sec.unwrap_or(0));
-        !finished && (position >= PEEK_SEC || film.watched_count > 0)
+        !finished && (position >= PEEK_SEC || film.finished_one)
     });
     Ok(films)
 }
@@ -810,6 +810,20 @@ mod tests {
         )
         .await;
         assert!(started(&lib).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn deleting_a_watched_episode_keeps_the_series() {
+        let lib = library_with(&SERIES).await;
+        save(&lib, &stored("S01E01"), 7100, None).await;
+        save(&lib, &stored("S01E02"), 7100, None).await;
+        delete(&lib, &stored("S01E02"));
+        lib.scan().await;
+        // Goes on after the deleted one, not with the first one left.
+        assert_eq!(started(&lib).await, ["Naruto 2x1"]);
+        delete(&lib, &stored("S01E01"));
+        lib.scan().await;
+        assert_eq!(started(&lib).await, ["Naruto 2x1"]);
     }
 
     #[tokio::test]
