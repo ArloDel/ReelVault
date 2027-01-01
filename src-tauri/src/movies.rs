@@ -159,7 +159,7 @@ macro_rules! matching_films {
                         WHEN max(f.width, f.height) >= 1800 OR min(f.width, f.height) >= 1000 THEN 'fhd'
                         WHEN max(f.width, f.height) >= 1200 OR min(f.width, f.height) >= 700 THEN 'hd'
                         ELSE 'sd' END
-                    FROM live f WHERE f.movie_id = m.id AND f.width > 0 AND f.height > 0
+                    FROM live f WHERE f.movie_id = m.id AND f.status <> 'missing' AND f.width > 0 AND f.height > 0
                 ))
                 AND (NOT ?9 OR m.favorited_at IS NOT NULL)
                 AND (NOT ?10 OR m.watchlisted_at IS NOT NULL)
@@ -683,6 +683,27 @@ mod tests {
         // The file is found again.
         run(&pool, "UPDATE media_file SET status = 'available'").await;
         assert_eq!(only(&pool).await.id, "Dune");
+    }
+
+    #[tokio::test]
+    async fn resolution_of_a_deleted_file_does_not_count() {
+        let pool = films(&["Dune"]).await;
+        file(&pool, "4k", "Dune", "f", "missing").await;
+        run(
+            &pool,
+            "UPDATE media_file SET width = 1920, height = 1080 WHERE id = 'Dune';
+             UPDATE media_file SET width = 3840, height = 2160 WHERE id = '4k'",
+        )
+        .await;
+        let with = async |resolution| {
+            let query = MovieQuery {
+                resolution: Some(resolution),
+                ..MovieQuery::default()
+            };
+            list(&pool, query).await.len()
+        };
+        assert_eq!(with(Resolution::Fhd).await, 1);
+        assert_eq!(with(Resolution::Uhd).await, 0);
     }
 
     #[tokio::test]
