@@ -448,6 +448,10 @@ pub async fn get_detail(
         file.path = text(&folder.join(&file.path))?.to_owned();
         film.files.push(file);
     }
+    // The best come first, so a deleted file in front means that nothing is left.
+    if film.files.first().is_some_and(|f| f.status != "missing") {
+        film.files.retain(|f| f.status != "missing");
+    }
     film.episodes = episodes(pool, &[movie_id], true)
         .await?
         .remove(movie_id)
@@ -1490,6 +1494,20 @@ mod tests {
             (None, Some(60))
         );
         assert_eq!(files[0].duration_sec, Some(6000));
+    }
+
+    #[tokio::test]
+    async fn detail_leaves_out_deleted_files() {
+        let pool = films(&["Dune"]).await;
+        file(&pool, "deleted", "Dune", "f", "missing").await;
+        let ids = async || {
+            let film = detail(&pool, FakeVolumes(vec![]), "Dune").await.unwrap();
+            film.files.into_iter().map(|f| f.id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids().await, ["Dune"]);
+        // With nothing left, the page still tells where the file was.
+        run(&pool, "UPDATE media_file SET status = 'missing'").await;
+        assert_eq!(ids().await.len(), 2);
     }
 
     #[tokio::test]
