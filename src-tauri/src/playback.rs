@@ -226,6 +226,13 @@ async fn find_file(
                 next: next.map(best_file),
             });
         }
+        // Lists leave it out from now on. A scan that finds it again brings it back.
+        if folder.is_dir() && matches!(path.try_exists(), Ok(false)) {
+            sqlx::query("UPDATE media_file SET status = 'missing' WHERE id = ?")
+                .bind(&file.id)
+                .execute(&ctx.pool)
+                .await?;
+        }
     }
     Err(if offline {
         AppError::Known {
@@ -713,6 +720,25 @@ mod tests {
         delete(&lib, "Dune.mkv");
         let error = open(&lib, None, true).await.unwrap_err();
         assert_eq!(error.code(), "FILE_MISSING");
+    }
+
+    #[tokio::test]
+    async fn file_that_is_gone_is_marked_at_once() {
+        let lib = library_with(&TWO).await;
+        let gone = async || -> i64 {
+            sqlx::query_scalar("SELECT count(*) FROM media_file WHERE status = 'missing'")
+                .fetch_one(&lib.ctx.pool)
+                .await
+                .unwrap()
+        };
+        delete(&lib, TWO[0]);
+        open(&lib, Some(TWO[0]), false).await.unwrap_err();
+        assert_eq!(gone().await, 1);
+        // Without the whole folder it may be a drive that is going away, so only a scan decides.
+        std::fs::remove_dir_all(lib.dir.path()).unwrap();
+        let error = open(&lib, None, false).await.unwrap_err();
+        assert_eq!(error.code(), "FILE_MISSING");
+        assert_eq!(gone().await, 1);
     }
 
     #[tokio::test]
