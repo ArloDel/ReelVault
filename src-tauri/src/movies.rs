@@ -88,7 +88,7 @@ pub struct MovieCard {
     pub runtime: Option<i64>,
     pub rating: Option<f64>,
     pub poster_path: Option<String>,
-    /// Of the best file: `available`, else `offline`, else `missing`.
+    /// Of the best file: `available`, else `offline`.
     pub status: String,
     /// Of the file watched last. `None` when the film was never played. For a series: of the episode
     /// that is next.
@@ -117,8 +117,9 @@ pub struct MoviePage {
 }
 
 /// `$select`, then the films that match, then `$rest`. `live` holds the files of folders that are
-/// still in the library; `best` ranks the best file of each film with one, `p` is the progress of
-/// the file watched last. Both are gathered once: looking them up per film is slow on a full list.
+/// still in the library; `best` ranks the best file of each film that has one left, `p` is the
+/// progress of the file watched last, which may be deleted by now. Both are gathered once: looking
+/// them up per film is slow on a full list.
 macro_rules! matching_films {
     ($select:literal $(, $rest:literal)*) => {
         concat!(
@@ -127,8 +128,8 @@ macro_rules! matching_films {
                 WHERE lf.removed_at IS NULL
              ),
              best AS MATERIALIZED (
-                SELECT movie_id, min(CASE status WHEN 'available' THEN 0 WHEN 'offline' THEN 1 ELSE 2 END) AS rank
-                FROM live GROUP BY movie_id
+                SELECT movie_id, min(status = 'offline') AS away
+                FROM live WHERE status <> 'missing' GROUP BY movie_id
              ),
              -- SQLite takes the other columns from the row that has the max.
              last AS MATERIALIZED (
@@ -177,7 +178,7 @@ macro_rules! page {
     ($first:literal) => {
         matching_films!(
             "SELECT json_array(m.id, m.kind, m.title, m.release_year, m.runtime, m.rating, m.poster_path,
-                CASE best.rank WHEN 0 THEN 'available' WHEN 1 THEN 'offline' ELSE 'missing' END,
+                iif(best.away, 'offline', 'available'),
                 p.position_sec, p.duration_sec,
                 json(iif(p.completed, 'true', 'false')),
                 json(iif(m.favorited_at IS NULL, 'false', 'true')),
@@ -663,7 +664,6 @@ mod tests {
         let pool = library().await;
         film(&pool, "Dune", Some(2021)).await;
         file(&pool, "a", "Dune", "f", "missing").await;
-        assert_eq!(only(&pool).await.status, "missing");
         file(&pool, "b", "Dune", "f", "offline").await;
         assert_eq!(only(&pool).await.status, "offline");
         file(&pool, "c", "Dune", "f", "available").await;
@@ -672,6 +672,17 @@ mod tests {
         assert_eq!(card.release_year, Some(2021));
         run(&pool, "UPDATE movie SET runtime = 155").await;
         assert_eq!(only(&pool).await.runtime, Some(155));
+    }
+
+    #[tokio::test]
+    async fn film_without_any_file_left_is_not_listed() {
+        let pool = films(&["Dune"]).await;
+        run(&pool, "UPDATE media_file SET status = 'missing'").await;
+        assert!(list(&pool, MovieQuery::default()).await.is_empty());
+        assert!(search(&pool, "dune").await.is_empty());
+        // The file is found again.
+        run(&pool, "UPDATE media_file SET status = 'available'").await;
+        assert_eq!(only(&pool).await.id, "Dune");
     }
 
     #[tokio::test]
